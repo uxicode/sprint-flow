@@ -988,5 +988,16 @@
     "color": "#3b82f6",
     "notes": "",
     "location": ""
+  },
+  {
+    "id": "todo-1796088193352-ytu6j",
+    "title": "AX 기획 수정",
+    "date": "2026-12-01",
+    "startHour": 15,
+    "endHour": 16,
+    "category": "할 일",
+    "color": "#3b82f6",
+    "notes": "",
+    "location": ""
   }
 ]
