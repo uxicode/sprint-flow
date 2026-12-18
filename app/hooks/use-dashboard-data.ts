@@ -13,7 +13,7 @@ import {
 } from './typed-stores';
 import type { CalendarMeta } from '../types';
 
-function applyCalendarMeta(calendarMeta: CalendarMeta | null): void {
+export function applyCalendarMeta(calendarMeta: CalendarMeta | null): void {
   if (!calendarMeta) return;
 
   const {

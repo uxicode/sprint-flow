@@ -5,6 +5,7 @@ import ReportTabActions from '../ReportTabActions';
 import MarkdownReportView from '../MarkdownReportView';
 import TicketTable from './TicketTable';
 import ScheduleTab from '../schedule/ScheduleTab';
+import VacationTab from '../vacation/VacationTab';
 import GenieDockWrapper from '../GenieDockWrapper';
 import { useReportActions } from '../../hooks/use-report-actions';
 import { applyWeeklyReportFilter } from '../../utils/jira';
@@ -206,6 +207,9 @@ export default function ReportSection() {
             </TabButton>
             <TabButton isActive={activeTab === 'tab-schedule'} onClick={() => handleTabChange('tab-schedule')} disabled={isDownloading || isUpdatingExcel}>
               🗓️ 일정관리
+            </TabButton>
+            <TabButton isActive={activeTab === 'tab-vacation'} onClick={() => handleTabChange('tab-vacation')} disabled={isDownloading || isUpdatingExcel}>
+              🏝️ 휴가 일정
             </TabButton>
           </div>
           <div className="report-header-actions">
@@ -437,6 +441,9 @@ export default function ReportSection() {
               </TabPanel>
               <TabPanel isActive={activeTab === 'tab-schedule'}>
                 <ScheduleTab />
+              </TabPanel>
+              <TabPanel isActive={activeTab === 'tab-vacation'}>
+                <VacationTab />
               </TabPanel>
             </div>
           </>

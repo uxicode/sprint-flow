@@ -35,7 +35,7 @@ export interface ConnectionStatus {
 
 export type CalendarAuthStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-export type ActiveTab = 'tab-daily' | 'tab-weekly' | 'tab-etc' | 'tab-raw' | 'tab-schedule';
+export type ActiveTab = 'tab-daily' | 'tab-weekly' | 'tab-etc' | 'tab-raw' | 'tab-schedule' | 'tab-vacation';
 
 export interface DashboardFilter {
   projectKey: string;
@@ -211,6 +211,29 @@ export interface VacationParseResult {
   isVacation: boolean;
   name: string;
   matchedWord: string;
+}
+
+/** 월간 휴가 달력에 표시할 휴가 일정 (종료일 포함) */
+export interface VacationEntry {
+  id: string;
+  member: string;
+  type: string;
+  startDate: string;
+  endDate: string;
+  summary: string;
+}
+
+export interface FetchMonthVacationsParams {
+  apiMode: boolean;
+  calendar: CalendarCredentials;
+  rangeStart: string;
+  rangeEnd: string;
+  registeredMembers: string[];
+}
+
+export interface MonthVacationBundle {
+  entries: VacationEntry[];
+  calendarMeta: CalendarMeta | null;
 }
 
 export interface ReportParams {

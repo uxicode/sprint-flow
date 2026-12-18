@@ -73,11 +73,13 @@ export function getAppConfig(): AppConfig {
   };
 }
 
+// Cron 설정 값 조회
 export function getCronConfig(): CronConfig {
   const teamMembers = process.env.TEAM_MEMBERS?.trim() || '';
   const registeredMembers = parseList(process.env.REGISTERED_MEMBERS);
   const fallbackMembers = parseList(teamMembers);
 
+  // 로컬 개발 (Development) 환경에서는 .env.local의 설정값을 그대로 연동 제공
   return {
     timezone: process.env.CRON_TIMEZONE?.trim() || 'Asia/Seoul',
     jiraUrl: requireEnv('JIRA_URL'),
@@ -97,6 +99,7 @@ export function getCronConfig(): CronConfig {
   };
 }
 
+// Cron 설정 유효성 검사
 export function validateCronConfig(config: CronConfig): void {
   const missing: string[] = [];
   if (!config.jiraUrl) missing.push('JIRA_URL');

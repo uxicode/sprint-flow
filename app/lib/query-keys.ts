@@ -6,4 +6,6 @@ export const queryKeys = {
   analytics: (filter: AnalyticsFilter) => ['jira', 'analytics', filter] as const,
   schedule: (filter: ScheduleFilter) => ['jira', 'schedule', filter] as const,
   calendarEvents: (params: FetchCalendarEventsParams) => ['calendar', 'events', params] as const,
+  vacationMonth: (range: { rangeStart: string; rangeEnd: string; registeredMembers: string[] }) =>
+    ['calendar', 'vacation-month', range] as const,
 };
