@@ -4,13 +4,16 @@ import { formatWeekHeader } from '../weeklyExcelData';
 import type { WeeklyExcelPayload } from '../../types';
 
 const COLUMN_WIDTH = 70;
+const HEADER_HEIGHT_PT = 24;
 const LINE_HEIGHT_PT = 16;
 const MAX_ROW_HEIGHT_PT = 409; // 엑셀이 허용하는 최대 행 높이
+const LAST_LATIN1_CODE = 0xff;
+const DAYS_PER_WEEK = 7;
 
 /** 한글은 약 2칸을 차지한다고 보고 줄바꿈 후의 줄 수를 추정한다. */
 function estimateLineCount(text: string): number {
   return text.split('\n').reduce((total, line) => {
-    const width = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 0xff ? 2 : 1), 0);
+    const width = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > LAST_LATIN1_CODE ? 2 : 1), 0);
     return total + Math.max(1, Math.ceil(width / COLUMN_WIDTH));
   }, 0);
 }
@@ -28,11 +31,11 @@ export async function createWeeklyExcelWorkbook(payload: WeeklyExcelPayload): Pr
 
   const header = sheet.addRow([
     formatWeekHeader('전주', dateStart, dateEnd, '진척사항'),
-    formatWeekHeader('금주', addDays(dateStart, 7), addDays(dateEnd, 7), '예정사항'),
+    formatWeekHeader('금주', addDays(dateStart, DAYS_PER_WEEK), addDays(dateEnd, DAYS_PER_WEEK), '예정사항'),
   ]);
   const content = sheet.addRow([previousWeekText, nextWeekPlanText]);
 
-  header.height = 24;
+  header.height = HEADER_HEIGHT_PT;
   content.height = Math.min(
     MAX_ROW_HEIGHT_PT,
     Math.max(estimateLineCount(previousWeekText), estimateLineCount(nextWeekPlanText)) * LINE_HEIGHT_PT,

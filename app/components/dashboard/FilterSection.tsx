@@ -13,6 +13,12 @@ interface SettingsStoreSlice {
 
 const FILTER_MODAL_ID = 'ticket-filter-modal';
 
+function summarizeMembers(members: string[]): string {
+  if (members.length === 0) return '전체 팀원';
+  if (members.length === 1) return members[0];
+  return `${members[0]} 외 ${members.length - 1}명`;
+}
+
 export default function FilterSection() {
   const registeredMembers = useSettingsStore((s) => (s as SettingsStoreSlice).registeredMembers);
   const {
@@ -36,12 +42,7 @@ export default function FilterSection() {
     handleFetchTickets(e);
   };
 
-  const memberSummary =
-    activeChipsList.length === 0
-      ? '전체 팀원'
-      : activeChipsList.length === 1
-        ? activeChipsList[0]
-        : `${activeChipsList[0]} 외 ${activeChipsList.length - 1}명`;
+  const memberSummary = summarizeMembers(activeChipsList);
   const dateSummary = dateStart || dateEnd ? `${dateStart} ~ ${dateEnd}` : '전체 기간';
 
   return (

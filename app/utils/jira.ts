@@ -8,6 +8,7 @@ dayjs.extend(timezone);
 import type {
   CalendarDateField,
   CalendarEvent,
+  EpicGroup,
   EpicSortOrder,
   ReportParams,
   StatusCategory,
@@ -377,6 +378,89 @@ export function isOtherEpicTicket(ticket: Ticket): boolean {
   return false;
 }
 
+const NO_EPIC_KEY = 'NO_EPIC';
+
+// 에픽 키 순으로 묶되, 에픽 없는 티켓은 항상 마지막에 둔다
+function groupTicketsByEpic(tickets: Ticket[], getEpicTitle: (ticket: Ticket) => string): EpicGroup[] {
+  const groups = new Map<string, EpicGroup>();
+  tickets.forEach(ticket => {
+    const key = ticket.epic?.key || NO_EPIC_KEY;
+    const group = groups.get(key) ?? { key, summary: getEpicTitle(ticket), tickets: [] };
+    group.tickets.push(ticket);
+    groups.set(key, group);
+  });
+
+  return [...groups.values()].sort((a, b) => {
+    if (a.key === NO_EPIC_KEY) return 1;
+    if (b.key === NO_EPIC_KEY) return -1;
+    return a.key.localeCompare(b.key);
+  });
+}
+
+function renderEpicSections(
+  tickets: Ticket[],
+  getEpicTitle: (ticket: Ticket) => string,
+  renderTicketLine: (ticket: Ticket) => string,
+): string {
+  return groupTicketsByEpic(tickets, getEpicTitle)
+    .map(epic => {
+      const heading = epic.key === NO_EPIC_KEY
+        ? `### ${epic.summary}\n`
+        : `### 에픽: ${epic.summary} (${epic.key})\n`;
+      return `${heading}${epic.tickets.map(renderTicketLine).join('')}\n`;
+    })
+    .join('');
+}
+
+// 주간 업무에는 에픽 없는 티켓이 오지 않으므로(isOtherEpicTicket에서 제외) 대체 제목이 필요 없다
+const getWeeklyEpicTitle = (ticket: Ticket): string => ticket.epic?.summary ?? '';
+
+const getEtcEpicTitle = (noEpicTitle: string) => (ticket: Ticket): string =>
+  ticket.epic?.summary || noEpicTitle;
+
+const CURRENT_STATUS_SYMBOL: Record<StatusCategory, string> = {
+  Done: '✅',
+  'In Progress': '🔄',
+  'To Do': '⏱️',
+};
+
+const PLANNED_STATUS_SYMBOL: Record<StatusCategory, string> = {
+  Done: '🟢 [완료예정]',
+  'In Progress': '🔄 [진행예정]',
+  'To Do': '⏱️ [할일]',
+};
+
+function renderTicketLineWith(symbols: Record<StatusCategory, string>, jiraUrl: string) {
+  return (ticket: Ticket): string => {
+    const formatted = TicketMarkdownRenderer.format(ticket, jiraUrl, {
+      showStatus: true,
+      showUpdate: true,
+      showAssignee: true,
+      dateFormat: 'MM/DD',
+    });
+    // Jira가 정의 외 상태 카테고리를 주면 대기 상태로 표시한다
+    const symbol = symbols[getStatusCategory(ticket)] ?? symbols['To Do'];
+    return `* ${symbol} ${formatted}\n`;
+  };
+}
+
+function renderStatusMetricsTable(tickets: Ticket[]): string {
+  const total = tickets.length;
+  const completedCount = tickets.filter(t => getStatusCategory(t) === 'Done').length;
+  const progressingCount = tickets.filter(t => getStatusCategory(t) === 'In Progress').length;
+  const todoCount = total - completedCount - progressingCount;
+  const toPercent = (count: number) => (total > 0 ? Math.round((count / total) * 100) : 0);
+
+  return [
+    '| 티켓 상태 | 건수 | 완료율 / 비율 |',
+    '|---|---|---|',
+    `| **완료 (Done/Resolved)** | ${completedCount}건 | ${toPercent(completedCount)}% |`,
+    `| **진행 중 (In Progress)** | ${progressingCount}건 | ${toPercent(progressingCount)}% |`,
+    `| **대기 중 (To Do)** | ${todoCount}건 | ${toPercent(todoCount)}% |`,
+    `| **합계 (Total)** | **${total}건** | **100%** |`,
+  ].join('\n') + '\n\n';
+}
+
 // 일일 업무 보고서 생성 전략
 export class DailyReportStrategy extends ReportStrategy {
   generate(reportParams: ReportParams): string {
@@ -502,11 +586,6 @@ export class WeeklyReportStrategy extends ReportStrategy {
       return due >= start && due <= end;
     });
 
-    const total = filteredCurrList.length;
-    const completedCount = filteredCurrList.filter(t => getStatusCategory(t) === 'Done').length;
-    const progressingCount = filteredCurrList.filter(t => getStatusCategory(t) === 'In Progress').length;
-    const todoCount = total - completedCount - progressingCount;
-
     const displayStart = dayjs(start).format('YYYY.MM.DD');
     const displayEnd = dayjs(end).format('YYYY.MM.DD');
 
@@ -517,12 +596,7 @@ export class WeeklyReportStrategy extends ReportStrategy {
     weeklyMd += `* **프로젝트 코드**: \`${proj}\`\n\n`;
 
     weeklyMd += `### 📈 2. 이번 주 진행 상태 메트릭스\n\n`;
-    weeklyMd += `| 티켓 상태 | 건수 | 완료율 / 비율 |\n`;
-    weeklyMd += `|---|---|---|\n`;
-    weeklyMd += `| **완료 (Done/Resolved)** | ${completedCount}건 | ${total > 0 ? Math.round((completedCount / total) * 100) : 0}% |\n`;
-    weeklyMd += `| **진행 중 (In Progress)** | ${progressingCount}건 | ${total > 0 ? Math.round((progressingCount / total) * 100) : 0}% |\n`;
-    weeklyMd += `| **대기 중 (To Do)** | ${todoCount}건 | ${total > 0 ? Math.round((todoCount / total) * 100) : 0}% |\n`;
-    weeklyMd += `| **합계 (Total)** | **${total}건** | **100%** |\n\n`;
+    weeklyMd += renderStatusMetricsTable(filteredCurrList);
 
     // 에픽별 진행 현황은 올해 전체 누적 데이터(standardScheduleTickets) 기준으로 측정
     const progressSourceTickets = (standardScheduleTickets.length > 0)
@@ -537,51 +611,9 @@ export class WeeklyReportStrategy extends ReportStrategy {
 
     weeklyMd += `## 📋 3. 에픽별 상세 업무 진행 현황\n\n`;
 
-    // 에픽 단위로 그룹화
-    const epicsMap: Record<string, { key: string; summary: string; tickets: Ticket[] }> = {};
-    filteredCurrList.forEach(t => {
-      const epicKey = t.epic ? t.epic.key : 'NO_EPIC';
-      const epicSummary = t.epic ? t.epic.summary : '에픽 없음 (기타 업무)';
-      if (!epicsMap[epicKey]) {
-        epicsMap[epicKey] = { key: epicKey, summary: epicSummary, tickets: [] };
-      }
-      epicsMap[epicKey].tickets.push(t);
-    });
-
-    const sortedEpicKeys = Object.keys(epicsMap).sort((a, b) => {
-      if (a === 'NO_EPIC') return 1;
-      if (b === 'NO_EPIC') return -1;
-      return a.localeCompare(b);
-    });
-
-    if (sortedEpicKeys.length === 0) {
-      weeklyMd += `* 조회 기간 내 상세 티켓 내역이 없습니다.\n\n`;
-    } else {
-      sortedEpicKeys.forEach(epicKey => {
-        const epic = epicsMap[epicKey];
-        // Done, In Progress, To Do 등 검색된 모든 티켓이 누락 없이 에픽 목록에 포함되도록 보완
-        const activeTickets = epic.tickets;
-
-        if (activeTickets.length > 0) {
-          weeklyMd += epicKey === 'NO_EPIC'
-            ? `### ${epic.summary}\n`
-            : `### 에픽: ${epic.summary} (${epic.key})\n`;
-
-          activeTickets.forEach(t => {
-            const cat = getStatusCategory(t);
-            const symbol = cat === 'Done' ? '✅' : cat === 'In Progress' ? '🔄' : '⏱️';
-            const formatted = TicketMarkdownRenderer.format(t, jiraUrl, {
-              showStatus: true,
-              showUpdate: true,
-              showAssignee: true,
-              dateFormat: 'MM/DD',
-            });
-            weeklyMd += `* ${symbol} ${formatted}\n`;
-          });
-          weeklyMd += `\n`;
-        }
-      });
-    }
+    weeklyMd += filteredCurrList.length === 0
+      ? `* 조회 기간 내 상세 티켓 내역이 없습니다.\n\n`
+      : renderEpicSections(filteredCurrList, getWeeklyEpicTitle, renderTicketLineWith(CURRENT_STATUS_SYMBOL, jiraUrl));
 
     if (activeWeeklyVacations.length > 0) {
       weeklyMd += `### 🏝️ 휴가 및 연차 현황\n`;
@@ -599,37 +631,7 @@ export class WeeklyReportStrategy extends ReportStrategy {
       weeklyMd += `* **마일스톤 점검**: 다음 주 예정된 지라 티켓이 등록되어 있지 않거나 계획을 불러올 수 없습니다.\n`;
       weeklyMd += `* **장애 요인**: 예정된 주요 마일스톤에 지연 요소가 없는지 리스크 사전 점검.\n`;
     } else {
-      const nextEpicsMap: Record<string, { key: string; summary: string; tickets: Ticket[] }> = {};
-      standardNextList.forEach(t => {
-        const epicKey = t.epic ? t.epic.key : 'NO_EPIC';
-        const epicSummary = t.epic ? t.epic.summary : '에픽 없음 (기타 계획)';
-        if (!nextEpicsMap[epicKey]) {
-          nextEpicsMap[epicKey] = { key: epicKey, summary: epicSummary, tickets: [] };
-        }
-        nextEpicsMap[epicKey].tickets.push(t);
-      });
-
-      const nextEpicKeys = Object.keys(nextEpicsMap).sort((a, b) => {
-        if (a === 'NO_EPIC') return 1;
-        if (b === 'NO_EPIC') return -1;
-        return a.localeCompare(b);
-      });
-
-      nextEpicKeys.forEach(epicKey => {
-        const epic = nextEpicsMap[epicKey];
-        weeklyMd += epicKey === 'NO_EPIC'
-          ? `### ${epic.summary}\n`
-          : `### 에픽: ${epic.summary} (${epic.key})\n`;
-
-        epic.tickets.forEach(t => {
-          const cat = getStatusCategory(t);
-          const stateSymbol = cat === 'Done' ? '🟢 [완료예정]' : cat === 'In Progress' ? '🔄 [진행예정]' : '⏱️ [할일]';
-          const dueDate = t.duedate ? dayjs(t.duedate).format('MM/DD') : '일정 미산정';
-          const assigneeStr = t.assignee ? `, 담당자: ${t.assignee}` : '';
-          weeklyMd += `* ${stateSymbol} [${t.key}: ${escapeBrackets(t.summary)}](${getTicketLink(t.key, jiraUrl)}) (\`${t.status}\`, 기한: ${dueDate}${assigneeStr})\n`;
-        });
-        weeklyMd += `\n`;
-      });
+      weeklyMd += renderEpicSections(standardNextList, getWeeklyEpicTitle, renderTicketLineWith(PLANNED_STATUS_SYMBOL, jiraUrl));
     }
 
     return weeklyMd;
@@ -643,11 +645,6 @@ export class EtcReportStrategy extends ReportStrategy {
     const etcCurrList = currList.filter(t => isOtherEpicTicket(t));
     const etcNextList = nextList.filter(t => isOtherEpicTicket(t));
 
-    const total = etcCurrList.length;
-    const completedCount = etcCurrList.filter(t => getStatusCategory(t) === 'Done').length;
-    const progressingCount = etcCurrList.filter(t => getStatusCategory(t) === 'In Progress').length;
-    const todoCount = total - completedCount - progressingCount;
-
     const displayStart = dayjs(start).format('YYYY.MM.DD');
     const displayEnd = dayjs(end).format('YYYY.MM.DD');
 
@@ -657,88 +654,17 @@ export class EtcReportStrategy extends ReportStrategy {
     etcMd += `> **안내**: 에픽이 '모니터링 중', '미합의 요구사항'이거나 에픽이 지정되지 않은 업무 목록입니다.\n\n`;
 
     etcMd += `### 📈 기타 업무 진행 메트릭스\n\n`;
-    etcMd += `| 티켓 상태 | 건수 | 완료율 / 비율 |\n`;
-    etcMd += `|---|---|---|\n`;
-    etcMd += `| **완료 (Done/Resolved)** | ${completedCount}건 | ${total > 0 ? Math.round((completedCount / total) * 100) : 0}% |\n`;
-    etcMd += `| **진행 중 (In Progress)** | ${progressingCount}건 | ${total > 0 ? Math.round((progressingCount / total) * 100) : 0}% |\n`;
-    etcMd += `| **대기 중 (To Do)** | ${todoCount}건 | ${total > 0 ? Math.round((todoCount / total) * 100) : 0}% |\n`;
-    etcMd += `| **합계 (Total)** | **${total}건** | **100%** |\n\n`;
+    etcMd += renderStatusMetricsTable(etcCurrList);
 
     etcMd += `## 📋 1. 에픽별 상세 내역 (모니터링 / 미합의 / 에픽 없음)\n\n`;
 
-    if (etcCurrList.length === 0) {
-      etcMd += `* 조회 기간 내 등록된 기타 업무 티켓이 없습니다.\n\n`;
-    } else {
-      const epicsMap: Record<string, { key: string; summary: string; tickets: Ticket[] }> = {};
-      etcCurrList.forEach(t => {
-        const epicKey = t.epic && t.epic.key ? t.epic.key : 'NO_EPIC';
-        const epicSummary = t.epic && t.epic.summary ? t.epic.summary : '에픽 없음 (기타 업무)';
-        if (!epicsMap[epicKey]) {
-          epicsMap[epicKey] = { key: epicKey, summary: epicSummary, tickets: [] };
-        }
-        epicsMap[epicKey].tickets.push(t);
-      });
-
-      const sortedKeys = Object.keys(epicsMap).sort((a, b) => {
-        if (a === 'NO_EPIC') return 1;
-        if (b === 'NO_EPIC') return -1;
-        return a.localeCompare(b);
-      });
-
-      sortedKeys.forEach(epicKey => {
-        const epic = epicsMap[epicKey];
-        etcMd += epicKey === 'NO_EPIC'
-          ? `### ${epic.summary}\n`
-          : `### 에픽: ${epic.summary} (${epic.key})\n`;
-
-        epic.tickets.forEach(t => {
-          const cat = getStatusCategory(t);
-          const symbol = cat === 'Done' ? '✅' : cat === 'In Progress' ? '🔄' : '⏱️';
-          const formatted = TicketMarkdownRenderer.format(t, jiraUrl, {
-            showStatus: true,
-            showUpdate: true,
-            showAssignee: true,
-            dateFormat: 'MM/DD',
-          });
-          etcMd += `* ${symbol} ${formatted}\n`;
-        });
-        etcMd += `\n`;
-      });
-    }
+    etcMd += etcCurrList.length === 0
+      ? `* 조회 기간 내 등록된 기타 업무 티켓이 없습니다.\n\n`
+      : renderEpicSections(etcCurrList, getEtcEpicTitle('에픽 없음 (기타 업무)'), renderTicketLineWith(CURRENT_STATUS_SYMBOL, jiraUrl));
 
     if (etcNextList.length > 0) {
       etcMd += `## 🚀 2. 다음 주 예정 기타 업무\n\n`;
-      const nextEpicsMap: Record<string, { key: string; summary: string; tickets: Ticket[] }> = {};
-      etcNextList.forEach(t => {
-        const epicKey = t.epic && t.epic.key ? t.epic.key : 'NO_EPIC';
-        const epicSummary = t.epic && t.epic.summary ? t.epic.summary : '에픽 없음 (기타 계획)';
-        if (!nextEpicsMap[epicKey]) {
-          nextEpicsMap[epicKey] = { key: epicKey, summary: epicSummary, tickets: [] };
-        }
-        nextEpicsMap[epicKey].tickets.push(t);
-      });
-
-      const nextSortedKeys = Object.keys(nextEpicsMap).sort((a, b) => {
-        if (a === 'NO_EPIC') return 1;
-        if (b === 'NO_EPIC') return -1;
-        return a.localeCompare(b);
-      });
-
-      nextSortedKeys.forEach(epicKey => {
-        const epic = nextEpicsMap[epicKey];
-        etcMd += epicKey === 'NO_EPIC'
-          ? `### ${epic.summary}\n`
-          : `### 에픽: ${epic.summary} (${epic.key})\n`;
-
-        epic.tickets.forEach(t => {
-          const cat = getStatusCategory(t);
-          const stateSymbol = cat === 'Done' ? '🟢 [완료예정]' : cat === 'In Progress' ? '🔄 [진행예정]' : '⏱️ [할일]';
-          const dueDate = t.duedate ? dayjs(t.duedate).format('MM/DD') : '일정 미산정';
-          const assigneeStr = t.assignee ? `, 담당자: ${t.assignee}` : '';
-          etcMd += `* ${stateSymbol} [${t.key}: ${escapeBrackets(t.summary)}](${getTicketLink(t.key, jiraUrl)}) (\`${t.status}\`, 기한: ${dueDate}${assigneeStr})\n`;
-        });
-        etcMd += `\n`;
-      });
+      etcMd += renderEpicSections(etcNextList, getEtcEpicTitle('에픽 없음 (기타 계획)'), renderTicketLineWith(PLANNED_STATUS_SYMBOL, jiraUrl));
     }
 
     return etcMd;

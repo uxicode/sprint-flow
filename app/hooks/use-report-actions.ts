@@ -7,6 +7,7 @@ import { parseMarkdownToHtml } from '../utils/markdown';
 import { buildWeeklyDownloadMarkdown } from '../utils/reportDownload';
 import { applyWeeklyReportFilter } from '../utils/jira';
 import { fetchScheduleBundle } from '../lib/jira-fetchers';
+import { buildSimulatedPageLink, publishReportToConfluence } from '../lib/confluence-publisher';
 import { buildWeeklyExcelPayload } from '../utils/weeklyExcelData';
 import { queryKeys } from '../lib/query-keys';
 import { useDashboardData } from './use-dashboard-data';
@@ -16,19 +17,19 @@ import {
   useTypedSettingsStore,
   useTypedUiStore,
 } from './typed-stores';
-import type { ActiveTab, EpicSortOrder, WeeklyReportTagFilters } from '../types';
+import type { ActiveTab, EpicSortOrder, Ticket, WeeklyReportTagFilters } from '../types';
 
-interface ConfluencePublishRequestBody {
-  type: string;
-  title: string;
-  space: { key: string };
-  body: {
-    storage: {
-      value: string;
-      representation: string;
-    };
-  };
-  ancestors?: { id: string }[];
+const SCHEDULE_STALE_MS = 60_000;
+const SIMULATED_PUBLISH_DELAY_MS = 800;
+
+interface WeeklyReportOptions {
+  searchKeyword?: string;
+  tagFilters?: WeeklyReportTagFilters;
+  epicSortOrder?: EpicSortOrder;
+}
+
+function toErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -72,19 +73,54 @@ export function useReportActions() {
     setActiveTab(tab);
   };
 
+  /** 화면에 보이는 보고서 본문. 보고서 탭이 아니면 null */
+  const getActiveReportText = ({ searchKeyword, tagFilters, epicSortOrder }: WeeklyReportOptions): string | null => {
+    switch (activeTab) {
+      case 'tab-daily':
+        return dailyReportMd;
+      case 'tab-weekly':
+        return applyWeeklyReportFilter(weeklyReportMd, searchKeyword || '', tagFilters, epicSortOrder);
+      case 'tab-etc':
+        return etcReportMd;
+      default:
+        return null;
+    }
+  };
+
+  const getConfluenceTitle = (): string => {
+    if (activeTab === 'tab-daily') return `📅 [일일업무] ${dayjs().format('YYYY.MM.DD')}`;
+    const period = `${dayjs(dateStart).format('YYYY.MM.DD')} ~ ${dayjs(dateEnd).format('YYYY.MM.DD')}`;
+    return activeTab === 'tab-weekly' ? `📊 [주간업무] ${period}` : `📌 [기타업무] ${period}`;
+  };
+
+  /** 진행률 계산용 누적 일정. 조회에 실패해도 보고서는 주간 티켓만으로 만들 수 있다. */
+  const fetchScheduleTicketsOrEmpty = async (): Promise<Ticket[]> => {
+    try {
+      const filter = { projectKey, teamMembers };
+      const { tickets: scheduleTickets } = await queryClient.fetchQuery({
+        queryKey: queryKeys.schedule(filter),
+        queryFn: () => fetchScheduleBundle({
+          apiMode,
+          credentials: { url, email, token },
+          filter,
+        }),
+        staleTime: SCHEDULE_STALE_MS,
+      });
+      return scheduleTickets;
+    } catch (err) {
+      console.warn('일정 데이터 조회 실패, 주간 티켓 기준으로 진행률을 계산합니다.', err);
+      return [];
+    }
+  };
+
   const handleCopyReport = (
     searchKeyword?: string,
     tagFilters?: WeeklyReportTagFilters,
     epicSortOrder?: EpicSortOrder
   ): void => {
     if (isDownloading) return;
-    let txt = '';
-    if (activeTab === 'tab-daily') txt = dailyReportMd;
-    else if (activeTab === 'tab-weekly') {
-      txt = applyWeeklyReportFilter(weeklyReportMd, searchKeyword || '', tagFilters, epicSortOrder);
-    } else if (activeTab === 'tab-etc') {
-      txt = etcReportMd;
-    } else {
+    const txt = getActiveReportText({ searchKeyword, tagFilters, epicSortOrder });
+    if (txt === null) {
       alert('복사할 마크다운 보고서 탭을 선택해 주세요.');
       return;
     }
@@ -114,23 +150,7 @@ export function useReportActions() {
     } else if (activeTab === 'tab-weekly') {
       setIsDownloading(true);
       try {
-        let scheduleTickets: typeof tickets = [];
-        try {
-          const scheduleFilter = { projectKey, teamMembers };
-          const scheduleBundle = await queryClient.fetchQuery({
-            queryKey: queryKeys.schedule(scheduleFilter),
-            queryFn: () => fetchScheduleBundle({
-              apiMode,
-              credentials: { url, email, token },
-              filter: scheduleFilter,
-            }),
-            staleTime: 60_000,
-          });
-          scheduleTickets = scheduleBundle.tickets;
-        } catch (err) {
-          console.warn('일정 데이터 조회 실패, 주간 티켓 기준으로 진행률을 계산합니다.', err);
-        }
-
+        const scheduleTickets = await fetchScheduleTicketsOrEmpty();
         txt = buildWeeklyDownloadMarkdown({
           weeklyReportMd,
           tickets,
@@ -185,8 +205,7 @@ export function useReportActions() {
       }
       downloadBlob(await response.blob(), `주간업무_${dateStart}_${dateEnd}.xlsx`);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      alert(`[엑셀 만들기 실패]\n\n${message}`);
+      alert(`[엑셀 만들기 실패]\n\n${toErrorMessage(err)}`);
     } finally {
       setIsCreatingExcel(false);
     }
@@ -198,19 +217,8 @@ export function useReportActions() {
     epicSortOrder?: EpicSortOrder
   ): Promise<void> => {
     if (isDownloading) return;
-    let reportText = '';
-    let reportTitle = '';
-
-    if (activeTab === 'tab-daily') {
-      reportText = dailyReportMd;
-      reportTitle = `📅 [일일업무] ${dayjs().format('YYYY.MM.DD')}`;
-    } else if (activeTab === 'tab-weekly') {
-      reportText = applyWeeklyReportFilter(weeklyReportMd, searchKeyword || '', tagFilters, epicSortOrder);
-      reportTitle = `📊 [주간업무] ${dayjs(dateStart).format('YYYY.MM.DD')} ~ ${dayjs(dateEnd).format('YYYY.MM.DD')}`;
-    } else if (activeTab === 'tab-etc') {
-      reportText = etcReportMd;
-      reportTitle = `📌 [기타업무] ${dayjs(dateStart).format('YYYY.MM.DD')} ~ ${dayjs(dateEnd).format('YYYY.MM.DD')}`;
-    } else {
+    const reportText = getActiveReportText({ searchKeyword, tagFilters, epicSortOrder });
+    if (reportText === null) {
       alert('컨플루언스에 등록할 보고서 탭(일일, 주간 또는 기타)을 선택해 주세요.');
       return;
     }
@@ -225,75 +233,34 @@ export function useReportActions() {
       return;
     }
 
+    const reportTitle = getConfluenceTitle();
+    const spaceKey = confluenceSpace.toUpperCase();
+    setIsPublishing(true);
+
     if (!apiMode) {
-      setIsPublishing(true);
       setTimeout(() => {
-        const fakeBase = url.trim() || 'https://ikoobdoc.atlassian.net';
-        const fakeLink = `${fakeBase.replace(/\/$/, '')}/wiki/spaces/${confluenceSpace.toUpperCase()}/pages/${Math.floor(Math.random() * 90000000) + 10000000}`;
-        alert(`[컨플루언스 등록 시뮬레이션 성공]\n\n등록 공간: ${confluenceSpace.toUpperCase()}\n문서 제목: ${reportTitle}\n\n등록된 임시 링크 (새 창에서 열기):\n${fakeLink}`);
+        const fakeLink = buildSimulatedPageLink(url, spaceKey);
+        alert(`[컨플루언스 등록 시뮬레이션 성공]\n\n등록 공간: ${spaceKey}\n문서 제목: ${reportTitle}\n\n등록된 임시 링크 (새 창에서 열기):\n${fakeLink}`);
         window.open(fakeLink, '_blank');
         setIsPublishing(false);
-      }, 800);
+      }, SIMULATED_PUBLISH_DELAY_MS);
       return;
     }
 
-    setIsPublishing(true);
-    const credential = btoa(`${email}:${token}`);
-    let cleanUrl = url.trim();
     try {
-      if (cleanUrl.toLowerCase().startsWith('http')) {
-        const urlObj = new URL(cleanUrl);
-        cleanUrl = `${urlObj.protocol}//${urlObj.host}`;
-      }
-    } catch (err: unknown) {
-      console.warn('Confluence Host 파싱 에러:', err);
-    }
-
-    const cleanedReportText = reportText.replace(/ \*\(에픽:.*?\)\*/g, '');
-    const htmlContent = parseMarkdownToHtml(cleanedReportText);
-    const targetUrl = `${cleanUrl.replace(/\/$/, '')}/wiki/rest/api/content`;
-    const proxyEndpoint = `/api/proxy?url=${encodeURIComponent(targetUrl)}`;
-
-    const requestBody: ConfluencePublishRequestBody = {
-      type: 'page',
-      title: reportTitle,
-      space: { key: confluenceSpace.toUpperCase() },
-      body: {
-        storage: {
-          value: htmlContent,
-          representation: 'storage',
-        },
-      },
-    };
-
-    if (confluenceParentId?.trim()) {
-      requestBody.ancestors = [{ id: confluenceParentId.trim() }];
-    }
-
-    try {
-      const response = await fetch(proxyEndpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${credential}`,
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestBody),
+      const docLink = await publishReportToConfluence({
+        url,
+        email,
+        token,
+        spaceKey,
+        parentId: confluenceParentId,
+        title: reportTitle,
+        markdown: reportText,
       });
-
-      if (!response.ok) {
-        const errText = await response.text();
-        console.error('Confluence API Error Response:', errText);
-        throw new Error(`컨플루언스 서버 응답 에러 (코드: ${response.status})`);
-      }
-
-      const data = await response.json() as { _links?: { webui?: string } };
-      const docLink = `${cleanUrl.replace(/\/$/, '')}/wiki${data._links?.webui || ''}`;
       alert(`[컨플루언스 등록 완료]\n\n문서가 성공적으로 발행되었습니다!\n\n확인 주소:\n${docLink}`);
       window.open(docLink, '_blank');
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      alert(`[컨플루언스 등록 실패]\n\n오류: ${message}\n\nURL 설정이나 공간(Space) 권한이 올바른지 확인해 주세요.`);
+      alert(`[컨플루언스 등록 실패]\n\n오류: ${toErrorMessage(err)}\n\nURL 설정이나 공간(Space) 권한이 올바른지 확인해 주세요.`);
     } finally {
       setIsPublishing(false);
     }
