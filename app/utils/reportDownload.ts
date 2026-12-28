@@ -75,7 +75,7 @@ export class MarkdownCleanerBuilder {
   // 2. 에픽 타이틀 정제 (- 접두사 부여 및 에픽 메타 정리)
   cleanEpicTitles(): this {
     this.content = this.content.replace(
-      /^(?:###|####)\s*(?:🏷️\s*)?(?:에픽:\s*)?(.*?)\s*(?:\([A-Z0-9]+-[0-9]+\))?(?:\s*(?:—|:)\s*(\d{1,2}\/\d{1,2}\s*~\s*\d{1,2}\/\d{1,2}))?(?:\s*\|.*)?$/gm,
+      /^(?:###|####)\s*(?:에픽:\s*)?(.*?)\s*(?:\([A-Z0-9]+-[0-9]+\))?(?:\s*(?:—|:)\s*(\d{1,2}\/\d{1,2}\s*~\s*\d{1,2}\/\d{1,2}))?(?:\s*\|.*)?$/gm,
       (_match, summary, dateRange) => {
         const trimmedSummary = (summary || '').trim();
         if (
@@ -162,6 +162,7 @@ function removeTicketStatusIconsAndBullet(line: string): string {
 
 function removeTicketLinksAndKeys(line: string): string {
   return line
+    .replace(/\[[A-Z0-9]+-[0-9]+\]\([^)]*\):\s*/g, '')
     .replace(/\[(?:[A-Z0-9]+-[0-9]+:\s*)?(.*?)\]\([^)]*\)/g, '$1')
     .replace(/\b[A-Z0-9]+-[0-9]+:\s*/g, '');
 }

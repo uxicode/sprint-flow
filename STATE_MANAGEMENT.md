@@ -351,7 +351,7 @@ SprintFlow 사용 사례:
 | Query | enabled 조건 | 이유 |
 |-------|-------------|------|
 | Dashboard | `isConfigLoaded && dateStart && dateEnd` | 부트스트랩·날짜 초기화 후 |
-| Analytics | `isConfigLoaded && isStatsJqlOpen && 날짜` | 통계 섹션 열릴 때만 (lazy) |
+| Analytics | `isConfigLoaded && activeTab === 'tab-stats' && 날짜` | 티켓 상태 분포 탭 클릭 시만 (lazy) |
 | Schedule | `isConfigLoaded && activeTab === 'tab-schedule'` | 일정 탭 클릭 시만 (lazy) |
 
 ### 3.5 중급: staleTime 전략
@@ -555,9 +555,8 @@ app/
 | `mounted` | `boolean` | SSR 하이드레이션 보호 |
 | `isConfigLoaded` | `boolean` | 부트스트랩 완료 여부 (Query enabled 조건) |
 | `isSidebarOpen` | `boolean` | 사이드바 표시 |
-| `isFilterOpen` | `boolean` | 필터 섹션 접기/펼치기 |
-| `isStatsJqlOpen` | `boolean` | 통계 섹션 접기/펼치기 (analytics lazy trigger) |
-| `activeTab` | `ActiveTab` | `'tab-daily' \| 'tab-weekly' \| 'tab-raw' \| 'tab-schedule'` |
+| `isFilterOpen` | `boolean` | 티켓 필터 팝업 열림 여부 |
+| `activeTab` | `ActiveTab` | `'tab-daily' \| 'tab-weekly' \| 'tab-etc' \| 'tab-raw' \| 'tab-schedule' \| 'tab-stats' \| 'tab-vacation'` |
 | `expandedEpics` | `Record<string, boolean>` | Gantt 에픽 펼침 상태 |
 | `connectionStatus` | `ConnectionStatus` | 헤더 연결 상태 표시 |
 
@@ -567,7 +566,7 @@ Store 타입은 `app/types/index.ts`의 `UiStoreSlice` 인터페이스로 정의
 - `AppShell.tsx`, `AppSidebar.tsx` → `isSidebarOpen`
 - `DashboardHeader.tsx` → `connectionStatus`
 - `FilterSection.tsx` → `isFilterOpen` (via `useFilterActions`)
-- `StatsSection.tsx` → `isStatsJqlOpen` (via `useStatsActions`)
+- `StatsSection.tsx` → `activeTab === 'tab-stats'` (via `useAnalyticsData`)
 - `ReportSection.tsx` → `activeTab` (via `useReportActions`)
 - `GanttChart.tsx` → `expandedEpics`, `toggleEpicCollapse`
 
@@ -660,7 +659,7 @@ setReports: ({ dailyReportMd, weeklyReportMd, calendarEvents }) => set({
 **queryFn:** `fetchAnalyticsBundle()` → `{ tickets, jql }`
 
 **트리거:**
-- `StatsSection` 접기/펼치기 → `isStatsJqlOpen` 변경
+- 티켓 상태 분포 탭 클릭 → `activeTab`이 `'tab-stats'`로 변경
 - `PerformanceAnalytics.tsx`에서 기간 변경 후 "조회" → `refetchAnalytics()`
 
 ### 7.3 Schedule Query — `use-schedule-data.ts`
@@ -720,7 +719,7 @@ const resolved = resolveAppSettings(localSettings, envConfig);
 
 ### 8.3 `use-stats-actions.ts`
 
-- ui-store `isStatsJqlOpen` + filter-store analytics 필드
+- ui-store `activeTab` + filter-store analytics 필드
 - `useAnalyticsData()` 연결
 
 ### 8.4 `use-settings-actions.ts`

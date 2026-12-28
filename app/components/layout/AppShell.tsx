@@ -6,10 +6,8 @@ import ChevronIcon from '../icons/ChevronIcon';
 import AppSidebar from './AppSidebar';
 import DashboardHeader from '../dashboard/DashboardHeader';
 import FilterSection from '../dashboard/FilterSection';
-import StatsSection from '../dashboard/StatsSection';
 import ReportSection from '../dashboard/ReportSection';
 import TodoCalendarPanel from '../todo/TodoCalendarPanel';
-import DockBar from '../DockBar';
 import LoginScreen from '../auth/LoginScreen';
 import { useUiStore } from '../../stores/ui-store';
 
@@ -82,10 +80,8 @@ export default function AppShell() {
       <AppSidebar onLogout={handleLogout} />
 
       <main className="main-content">
-        <DockBar />
         <DashboardHeader />
         <FilterSection />
-        <StatsSection />
         <ReportSection />
         {isTodoPanelOpen && <TodoCalendarPanel />}
       </main>

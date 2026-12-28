@@ -35,7 +35,7 @@ export interface ConnectionStatus {
 
 export type CalendarAuthStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-export type ActiveTab = 'tab-daily' | 'tab-weekly' | 'tab-etc' | 'tab-raw' | 'tab-schedule' | 'tab-vacation';
+export type ActiveTab = 'tab-daily' | 'tab-weekly' | 'tab-etc' | 'tab-raw' | 'tab-schedule' | 'tab-stats' | 'tab-vacation';
 
 export interface DashboardFilter {
   projectKey: string;
@@ -498,14 +498,6 @@ export interface JiraSearchResponse {
   nextPageToken?: string;
 }
 
-export type DockDirection = 'top' | 'left' | 'right';
-
-export interface DockState {
-  isDocked: boolean;
-  position: DockDirection | null;
-  isAnimating: boolean;
-}
-
 export interface TodoItem {
   id: string;
   title: string;
@@ -524,29 +516,19 @@ export interface UiStoreSlice {
   isConfigLoaded: boolean;
   isSidebarOpen: boolean;
   isFilterOpen: boolean;
-  isStatsJqlOpen: boolean;
   isTodoPanelOpen: boolean;
   activeTab: ActiveTab;
   expandedEpics: Record<string, boolean>;
   connectionStatus: ConnectionStatus;
-  filterDock: DockState;
-  statsDock: DockState;
-  reportDock: DockState;
   setMounted: (mounted: boolean) => void;
   setConfigLoaded: (loaded: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   setFilterOpen: (open: boolean) => void;
-  setStatsJqlOpen: (open: boolean) => void;
   setTodoPanelOpen: (open: boolean) => void;
   toggleTodoPanel: () => void;
   setActiveTab: (tab: ActiveTab) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   toggleEpicCollapse: (epicKey: string) => void;
-  setFilterDock: (dock: Partial<DockState>) => void;
-  setStatsDock: (dock: Partial<DockState>) => void;
-  setReportDock: (dock: Partial<DockState>) => void;
-  undockSection: (section: 'filter' | 'stats' | 'report') => void;
-  dockAllSections: (position?: DockDirection) => void;
 }
 
 export interface SettingsStoreSlice {

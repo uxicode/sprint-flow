@@ -1,11 +1,9 @@
 'use client';
 
 import { useAnalyticsData } from './use-analytics-data';
-import { useTypedFilterStore, useTypedUiStore } from './typed-stores';
+import { useTypedFilterStore } from './typed-stores';
 
 export function useStatsActions() {
-  const isStatsJqlOpen = useTypedUiStore((s) => s.isStatsJqlOpen);
-  const setStatsJqlOpen = useTypedUiStore((s) => s.setStatsJqlOpen);
   const analyticsProjectKey = useTypedFilterStore((s) => s.analyticsProjectKey);
   const analyticsTeamMembers = useTypedFilterStore((s) => s.analyticsTeamMembers);
   const analyticsDateStart = useTypedFilterStore((s) => s.analyticsDateStart);
@@ -16,13 +14,7 @@ export function useStatsActions() {
   const setAnalyticsDateEnd = useTypedFilterStore((s) => s.setAnalyticsDateEnd);
   const { analyticsTickets, isAnalyticsLoading, refetchAnalytics } = useAnalyticsData();
 
-  const handleToggleStatsSection = (): void => {
-    setStatsJqlOpen(!isStatsJqlOpen);
-  };
-
   return {
-    isStatsJqlOpen,
-    handleToggleStatsSection,
     analyticsTickets,
     analyticsProjectKey,
     setAnalyticsProjectKey,

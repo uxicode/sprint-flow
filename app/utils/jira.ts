@@ -564,8 +564,8 @@ export class WeeklyReportStrategy extends ReportStrategy {
 
         if (activeTickets.length > 0) {
           weeklyMd += epicKey === 'NO_EPIC'
-            ? `### 🏷️ ${epic.summary}\n`
-            : `### 🏷️ 에픽: ${epic.summary} (${epic.key})\n`;
+            ? `### ${epic.summary}\n`
+            : `### 에픽: ${epic.summary} (${epic.key})\n`;
 
           activeTickets.forEach(t => {
             const cat = getStatusCategory(t);
@@ -618,8 +618,8 @@ export class WeeklyReportStrategy extends ReportStrategy {
       nextEpicKeys.forEach(epicKey => {
         const epic = nextEpicsMap[epicKey];
         weeklyMd += epicKey === 'NO_EPIC'
-          ? `### 🏷️ ${epic.summary}\n`
-          : `### 🏷️ 에픽: ${epic.summary} (${epic.key})\n`;
+          ? `### ${epic.summary}\n`
+          : `### 에픽: ${epic.summary} (${epic.key})\n`;
 
         epic.tickets.forEach(t => {
           const cat = getStatusCategory(t);
@@ -688,8 +688,8 @@ export class EtcReportStrategy extends ReportStrategy {
       sortedKeys.forEach(epicKey => {
         const epic = epicsMap[epicKey];
         etcMd += epicKey === 'NO_EPIC'
-          ? `### 🏷️ ${epic.summary}\n`
-          : `### 🏷️ 에픽: ${epic.summary} (${epic.key})\n`;
+          ? `### ${epic.summary}\n`
+          : `### 에픽: ${epic.summary} (${epic.key})\n`;
 
         epic.tickets.forEach(t => {
           const cat = getStatusCategory(t);
@@ -727,8 +727,8 @@ export class EtcReportStrategy extends ReportStrategy {
       nextSortedKeys.forEach(epicKey => {
         const epic = nextEpicsMap[epicKey];
         etcMd += epicKey === 'NO_EPIC'
-          ? `### 🏷️ ${epic.summary}\n`
-          : `### 🏷️ 에픽: ${epic.summary} (${epic.key})\n`;
+          ? `### ${epic.summary}\n`
+          : `### 에픽: ${epic.summary} (${epic.key})\n`;
 
         epic.tickets.forEach(t => {
           const cat = getStatusCategory(t);
@@ -777,7 +777,7 @@ export function processEpicSearchGroup(sectionText: string, searchKeyword: strin
       currentRawHeader = line;
       currentContent = [];
 
-      let cleanHeader = line.replace(/^###\s*(?:🏷️\s*)?(?:에픽:\s*)?/, '').trim();
+      let cleanHeader = line.replace(/^###\s*(?:에픽:\s*)?/, '').trim();
       cleanHeader = cleanHeader.replace(/\s*\([A-Z0-9]+-[0-9]+\)/g, '');
 
       const dashIdx = cleanHeader.indexOf('—');
@@ -1379,12 +1379,12 @@ export function sortWeeklyReportEpics(
     const sec3Body = matchSec3[2];
 
     // 정규표현식을 사용해서 '## 📋 3. 에픽별 상세 업무 진행 현황' 섹션을 기준으로 자르고, 각 블록을 필터링하는 것
-    const epicBlocks = sec3Body.split(/(?=^### 🏷️)/m).filter((b) => b.trim().length > 0);
+    const epicBlocks = sec3Body.split(/(?=^### 에픽(?::| 없음))/m).filter((b) => b.trim().length > 0);
 
     // 에픽 블록 파싱
     const parseBlock = (block: string) => {
       const firstLine = block.split('\n')[0] || '';
-      const cleanTitle = firstLine.replace(/^### 🏷️\s*(?:에픽:\s*)?/, '').trim();
+      const cleanTitle = firstLine.replace(/^### 에픽:\s*/, '').trim();
       return { block, title: cleanTitle };
     };
 
@@ -1469,6 +1469,15 @@ export function filterEpicSummaryTable(
   return weeklyMd.replace(summaryTableRegex, `${tableHeader}${sortedRowsText}${ending}`);
 }
 
+/** 티켓 링크 '[번호: 제목](url)'를 '[번호](url): 제목'으로 바꾼다. 번호가 숨겨진 티켓은 제목만 남긴다. */
+export function linkTicketNumberOnly(markdown: string): string {
+  return markdown.replace(
+    /\[([^\]]*)\]\(([^)]*\/browse\/([^)\s]+))\)/g,
+    (_match, text: string, url: string, key: string) =>
+      text.startsWith(`${key}:`) ? `[${key}](${url})${text.slice(key.length)}` : text,
+  );
+}
+
 export function applyWeeklyReportFilter(
   weeklyMd: string,
   searchKeyword: string,
@@ -1508,7 +1517,8 @@ export function applyWeeklyReportFilter(
   // 리스트 항목(* 또는 -) 간의 불필요한 빈 줄 제거
   result = result.replace(/^(\s*[*|-]\s+.*?)\n{2,}(?=\s*[*|-])/gm, '$1\n');
 
-  return result.replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  // 앞선 필터들이 '[번호: 제목](url)' 형태를 파싱하므로 링크 축소는 반드시 마지막에 수행
+  return linkTicketNumberOnly(result.replace(/\n{3,}/g, '\n\n').trim() + '\n');
 }
 
 export class ReportContext {

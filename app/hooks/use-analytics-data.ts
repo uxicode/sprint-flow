@@ -18,7 +18,7 @@ export function useAnalyticsData(): {
   refetchAnalytics: (start?: string, end?: string) => ReturnType<ReturnType<typeof useQuery>['refetch']>;
 } {
   const isConfigLoaded = useTypedUiStore((s) => s.isConfigLoaded);
-  const isStatsJqlOpen = useTypedUiStore((s) => s.isStatsJqlOpen);
+  const activeTab = useTypedUiStore((s) => s.activeTab);
   const setConnectionStatus = useTypedUiStore((s) => s.setConnectionStatus);
   const apiMode = useTypedSettingsStore((s) => s.apiMode);
   const url = useTypedSettingsStore((s) => s.url);
@@ -44,7 +44,7 @@ export function useAnalyticsData(): {
       filter,
     }),
     enabled: isConfigLoaded
-      && isStatsJqlOpen
+      && activeTab === 'tab-stats'
       && !!analyticsDateStart
       && !!analyticsDateEnd,
     staleTime: 30_000,
