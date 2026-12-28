@@ -64,6 +64,7 @@ export const getStatusCategory = (
 export const parseVacationEvent = (summary: string): VacationParseResult => {
   if (!summary) return { isVacation: false, name: '', matchedWord: '' };
 
+  // 연차 휴가 키워드가 접두사로 붙은 경우
   const bracketMatch = summary.match(/^\[([^\]]+)\]\s*([가-힣a-zA-Z0-9\s]+)/);
   if (bracketMatch) {
     const type = bracketMatch[1];
@@ -78,6 +79,7 @@ export const parseVacationEvent = (summary: string): VacationParseResult => {
     }
   }
 
+  // 연차 휴가 키워드가 접미사로 붙은 경우
   const suffixMatch = summary.match(/^([가-힣a-zA-Z0-9\s]+?)\s*(연차|휴가|반차|대체휴무|건강검진|오후반반차|오전반반차|오전반차|오후반차|유연근무)/);
   if (suffixMatch) {
     return {
@@ -174,6 +176,8 @@ export const getVacationMembers = (
   return vacations;
 };
 
+const DEFAULT_JQL_PROJECT = 'PROJ';
+
 // JQL 쿼리 빌더 클래스
 export class JqlQueryBuilder {
   project: string;
@@ -187,7 +191,7 @@ export class JqlQueryBuilder {
   includeUnscheduled: boolean;
 
   constructor() {
-    this.project = 'PROJ';
+    this.project = DEFAULT_JQL_PROJECT;
     this.assignees = [];
     this.statuses = [];
     this.dateField = 'updated';
@@ -199,7 +203,7 @@ export class JqlQueryBuilder {
   }
 
   setProject(project: string): this {
-    this.project = project ? project.trim() : 'PROJ';
+    this.project = project ? project.trim() : DEFAULT_JQL_PROJECT;
     return this;
   }
 
@@ -227,56 +231,45 @@ export class JqlQueryBuilder {
   }
 
   build(): string {
-    let jql = '';
-    const projects = this.project
-      ? this.project.split(',').map(p => p.trim()).filter(p => p.length > 0)
-      : [];
+    const conditions = [
+      this.buildProjectCondition(),
+      this.buildInCondition('assignee', this.assignees),
+      this.buildInCondition('status', this.statuses),
+      'issuetype not in subTaskIssueTypes()', // 하위 작업(Sub-task) 제외
+      this.buildDateCondition(),
+    ].filter(Boolean);
 
-    // 프로젝트가 2개 이상일 경우
-    if (projects.length > 1) {
-      const projQuery = projects.map(p => `"${p}"`).join(', ');
-      jql = `project in (${projQuery})`;
-    // 프로젝트가 1개일 경우
-    } else if (projects.length === 1) {
-      jql = `project = "${projects[0]}"`;
-    // 프로젝트가 없을 경우
-    } else {
-      jql = 'project = "PROJ"';
-    }
+    return `${conditions.join(' AND ')} ORDER BY ${this.orderByField} ${this.orderDirection}`;
+  }
 
-    // 담당자가 있을 경우
-    if (this.assignees.length > 0) {
-      const membersQuery = this.assignees.map(m => `"${m}"`).join(', ');
-      jql += ` AND assignee in (${membersQuery})`;
-    }
-    // 상태가 있을 경우
-    if (this.statuses.length > 0) {
-      const statusesQuery = this.statuses.map(s => `"${s}"`).join(', ');
-      jql += ` AND status in (${statusesQuery})`;
-    }
-    // 하위 작업(Sub-task) 제외
-    jql += ' AND issuetype not in subTaskIssueTypes()';
+  // 프로젝트 조건 빌더
+  private buildProjectCondition(): string {
+    const projects = (this.project || '').split(',').map(p => p.trim()).filter(Boolean);
+    if (projects.length > 1) return this.buildInCondition('project', projects);
+    return `project = "${projects[0] ?? DEFAULT_JQL_PROJECT}"`;
+  }
 
-    // 날짜 범위가 있을 경우
-    if (this.startDate && this.endDate) {
-      if (this.dateField === 'duedate') {
-        if (this.includeUnscheduled) {
-          jql += ` AND ((duedate >= "${this.startDate}" AND duedate <= "${this.endDate}") OR (duedate is EMPTY AND (statusCategory != Done OR updated >= "${this.startDate}")))`;
-        } else {
-          jql += ` AND duedate >= "${this.startDate}" AND duedate <= "${this.endDate}"`;
-        }
-      } else if (this.dateField === 'updated') {
-        jql += ` AND updated >= "${this.startDate}" AND updated <= "${this.endDate} 23:59"`;
-      } else {
-        jql += ` AND ${this.dateField} >= "${this.startDate}" AND ${this.dateField} <= "${this.endDate}"`;
-      }
-    } else if (this.startDate) {
-      jql += ` AND ${this.dateField} >= "${this.startDate}"`;
-    } else if (this.endDate) {
-      jql += ` AND ${this.dateField} <= "${this.endDate}"`;
-    }
-    jql += ` ORDER BY ${this.orderByField} ${this.orderDirection}`;
-    return jql;
+  // IN 조건 빌더
+  private buildInCondition(field: string, values: string[]): string {
+    if (values.length === 0) return '';
+    return `${field} in (${values.map(v => `"${v}"`).join(', ')})`;
+  }
+
+  // 날짜 조건 빌더
+  private buildDateCondition(): string {
+    const { dateField, startDate, endDate } = this;
+    const hasFullRange = Boolean(startDate && endDate);
+    // updated는 시각까지 비교하므로 종료일 하루 전체를 포함시킨다
+    const rangeEnd = hasFullRange && dateField === 'updated' ? `${endDate} 23:59` : endDate;
+
+    const range = [
+      startDate && `${dateField} >= "${startDate}"`,
+      endDate && `${dateField} <= "${rangeEnd}"`,
+    ].filter(Boolean).join(' AND ');
+
+    const shouldIncludeUnscheduled = hasFullRange && dateField === 'duedate' && this.includeUnscheduled;
+    if (!shouldIncludeUnscheduled) return range;
+    return `((${range}) OR (duedate is EMPTY AND (statusCategory != Done OR updated >= "${startDate}")))`;
   }
 }
 
@@ -312,7 +305,7 @@ export const TicketMarkdownRenderer = {
     if (showAssignee && ticket.assignee) {
       details.push(`담당자: ${ticket.assignee}`);
     }
-    
+    // 상세 정보 문자열 생성
     const detailsStr = details.length > 0 ? ` (${details.join(', ')})` : '';
     return `[${ticket.key}: ${escapeBrackets(ticket.summary)}](${getTicketLink(ticket.key, jiraUrl)})${detailsStr}${epicInfo}`;
   },
@@ -808,81 +801,79 @@ interface CategoryInfo {
   subItem: string;
 }
 
+interface CategoryPath {
+  pathPrefix: string;
+  subItem: string;
+}
+
+const POSITION_TAG_REGEX = /\((FE|BE|MO|DE|Design|QA|DevOps|PM|PO|iOS|Android|Fullstack|Publishing|Markup|Frontend|Backend|[A-Z]{2,6})\)/i;
+
+// 텍스트 어디에 있든 첫 번째 포지션 태그를 떼어낸다: "[DI26-1: (FE) 화면](url)" → "(FE)", "[DI26-1: 화면](url)"
+function extractPositionTag(text: string): { position: string | null; rest: string } {
+  const match = text.match(POSITION_TAG_REGEX);
+  if (!match) return { position: null, rest: text };
+
+  const rest = text
+    .replace(POSITION_TAG_REGEX, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\[\s+/g, '[')
+    .replace(/\s+\]/g, ']')
+    .trim();
+  return { position: match[0], rest };
+}
+
+function splitAtLastArrow(text: string): [string, string] | null {
+  const arrowIdx = text.lastIndexOf('>');
+  if (arrowIdx === -1) return null;
+  return [text.substring(0, arrowIdx).trim(), text.substring(arrowIdx + 1).trim()];
+}
+
+// 마크다운 링크 형태: "[DI26-752: 건강 상담 > 라이브러리 검토](url) (완료)"
+function parseLinkedCategoryPath(text: string): CategoryPath | null {
+  const linkMatch = text.match(/^\[([^\]]+)\]\(([^)]+)\)(.*)$/);
+  if (!linkMatch) return null;
+
+  const [, anchorText, url, restSuffix] = linkMatch;
+  const parts = splitAtLastArrow(anchorText);
+  if (!parts) return null;
+
+  const [rawPrefix, detailTitle] = parts;
+  const [, ticketPrefix, path] = rawPrefix.match(/^([A-Za-z0-9]+-\d+:\s*)(.*)$/) ?? ['', '', rawPrefix];
+  return {
+    pathPrefix: path.trim(),
+    subItem: `[${ticketPrefix}${detailTitle}](${url})${restSuffix}`,
+  };
+}
+
+// 일반 텍스트 형태: "건강 상담 > 라이브러리 검토"
+function parsePlainCategoryPath(text: string): CategoryPath | null {
+  const parts = splitAtLastArrow(text);
+  if (!parts) return null;
+
+  const [pathPrefix, subItem] = parts;
+  const hasUnclosedBracket = pathPrefix.includes('[') && !pathPrefix.includes(']');
+  if (!hasUnclosedBracket) return { pathPrefix, subItem };
+
+  // 링크 안의 '>'에서 잘렸으면 여는 괄호부터 하위 항목으로 되돌린다
+  const bracketIdx = pathPrefix.indexOf('[');
+  return {
+    pathPrefix: pathPrefix.substring(0, bracketIdx).trim(),
+    subItem: `${pathPrefix.substring(bracketIdx)}> ${subItem}`,
+  };
+}
+
 function parseCategoryInfo(text: string): CategoryInfo | null {
   if (!text) return null;
 
-  let workingText = text.trim();
-  let position: string | null = null;
-
-  const posRegex = /\((FE|BE|MO|DE|Design|QA|DevOps|PM|PO|iOS|Android|Fullstack|Publishing|Markup|Frontend|Backend|[A-Z]{2,6})\)/i;
-
-  // 1) 텍스트 어디에든 포지션 태그가 위치해 있는지 탐색 및 추출
-  const matchPos = workingText.match(posRegex);
-  if (matchPos) {
-    position = matchPos[0];
-    workingText = workingText
-      .replace(posRegex, '')
-      .replace(/\s+/g, ' ')
-      .replace(/\[\s+/g, '[')
-      .replace(/\s+\]/g, ']')
-      .trim();
+  const { position, rest } = extractPositionTag(text.trim());
+  const path = parseLinkedCategoryPath(rest) ?? parsePlainCategoryPath(rest);
+  if (path) {
+    const categoryPrefix = position ? `${position} ${path.pathPrefix}` : path.pathPrefix;
+    return { position, categoryPrefix, ...path };
   }
-
-  // 2) 마크다운 링크 형태 파싱: e.g. "[DI26-752: 건강 상담 > 라이브러리 검토](url) (완료)"
-  const linkMatch = workingText.match(/^(\[[^\]]+\]\([^)]+\))(.*)$/);
-  if (linkMatch) {
-    const fullLink = linkMatch[1];
-    const restSuffix = linkMatch[2];
-
-    const insideMatch = fullLink.match(/^\[(.*?)\]\((.*?)\)$/);
-    if (insideMatch) {
-      const anchorText = insideMatch[1];
-      const url = insideMatch[2];
-
-      if (anchorText.includes('>')) {
-        const lastGtIdx = anchorText.lastIndexOf('>');
-        const rawPrefix = anchorText.substring(0, lastGtIdx).trim();
-        const detailTitle = anchorText.substring(lastGtIdx + 1).trim();
-
-        const ticketNumMatch = rawPrefix.match(/^([A-Za-z0-9]+-\d+:\s*)(.*)$/);
-        let ticketPrefix = '';
-        let pathPrefix = rawPrefix;
-        if (ticketNumMatch) {
-          ticketPrefix = ticketNumMatch[1];
-          pathPrefix = ticketNumMatch[2].trim();
-        }
-
-        const subItem = `[${ticketPrefix}${detailTitle}](${url})${restSuffix}`;
-        const categoryPrefix = position ? `${position} ${pathPrefix}` : pathPrefix;
-
-        return { position, pathPrefix, categoryPrefix, subItem };
-      }
-    }
-  }
-
-  // 3) 일반 텍스트 > 구분자 파싱
-  if (workingText.includes('>')) {
-    const lastGtIdx = workingText.lastIndexOf('>');
-    const pathPrefix = workingText.substring(0, lastGtIdx).trim();
-    const subItem = workingText.substring(lastGtIdx + 1).trim();
-
-    if (pathPrefix.includes('[') && !pathPrefix.includes(']')) {
-      const openBracketIdx = pathPrefix.indexOf('[');
-      const cleanPath = pathPrefix.substring(0, openBracketIdx).trim();
-      const restoredSubItem = `${pathPrefix.substring(openBracketIdx)}> ${subItem}`;
-      const categoryPrefix = position ? `${position} ${cleanPath}` : cleanPath;
-      return { position, pathPrefix: cleanPath, categoryPrefix, subItem: restoredSubItem };
-    }
-
-    const categoryPrefix = position ? `${position} ${pathPrefix}` : pathPrefix;
-    return { position, pathPrefix, categoryPrefix, subItem };
-  }
-
-  // 4) > 구분자는 없으나 포지션 태그가 추출된 경우 (e.g. (BE))
   if (position) {
-    return { position, pathPrefix: null, categoryPrefix: position, subItem: workingText };
+    return { position, pathPrefix: null, categoryPrefix: position, subItem: rest };
   }
-
   return null;
 }
 

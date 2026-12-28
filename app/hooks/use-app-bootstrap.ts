@@ -10,91 +10,74 @@ import {
   getTypedUiStore,
   useTypedUiStore,
 } from './typed-stores';
-import type { AppConfig, LocalSettings } from '../types';
+import type { AppConfig, ConnectionStatus, LocalSettings, ResolvedSettings } from '../types';
+
+const DEFAULT_PROJECT_KEY = 'DI26';
+
+/** 저장된 값이 없거나 손상됐으면 null */
+function readStoredJson<T>(key: string, errorMessage: string): T | null {
+  const saved = localStorage.getItem(key);
+  if (!saved) return null;
+  try {
+    return JSON.parse(saved) as T;
+  } catch (err: unknown) {
+    console.error(errorMessage, err);
+    return null;
+  }
+}
+
+function readJiraSettings() {
+  const saved = readStoredJson<Partial<LocalSettings>>(
+    'workflow_jira_settings',
+    '설정을 복구하는 중 오류 발생:',
+  );
+  return {
+    url: saved?.url || '',
+    email: saved?.email || '',
+    token: saved?.token || '',
+    confluenceSpace: saved?.confluenceSpace || '',
+    confluenceParentId: saved?.confluenceParentId || '',
+    apiMode: saved?.apiMode || false,
+  };
+}
+
+function readCalendarSettings() {
+  const calendar = readStoredJson<{ calendarId?: string }>(
+    'workflow_calendar_settings',
+    '캘린더 설정을 복구하는 중 오류 발생:',
+  );
+  const oauth = readStoredJson<{
+    clientId?: string;
+    clientSecret?: string;
+    accessToken?: string;
+    refreshToken?: string;
+  }>('workflow_calendar_oauth', 'OAuth 캘린더 설정 복구 중 오류:');
+  return {
+    calendarId: calendar?.calendarId || '',
+    calendarClientId: oauth?.clientId || '',
+    calendarClientSecret: oauth?.clientSecret || '',
+    calendarAccessToken: oauth?.accessToken || '',
+    calendarRefreshToken: oauth?.refreshToken || '',
+  };
+}
+
+function readRegisteredMembers(): string[] {
+  const key = 'workflow_registered_members';
+  if (!localStorage.getItem(key)) {
+    localStorage.setItem(key, JSON.stringify([]));
+    return [];
+  }
+  return readStoredJson<string[]>(key, '팀원 목록 복구 중 오류 발생:') ?? [];
+}
 
 function readLocalSettings(): LocalSettings {
-  const localSettings: LocalSettings = {
-    url: '',
-    email: '',
-    token: '',
-    confluenceSpace: '',
-    confluenceParentId: '',
-    apiMode: false,
-    calendarId: '',
-    calendarClientId: '',
-    calendarClientSecret: '',
-    calendarAccessToken: '',
-    calendarRefreshToken: '',
-    projectKey: 'DI26',
-    teamMembers: '',
-    registeredMembers: [],
+  return {
+    ...readJiraSettings(),
+    ...readCalendarSettings(),
+    projectKey: localStorage.getItem('workflow_project_key') ?? DEFAULT_PROJECT_KEY,
+    teamMembers: localStorage.getItem('workflow_filter_members') ?? '',
+    registeredMembers: readRegisteredMembers(),
   };
-
-  const savedSettings = localStorage.getItem('workflow_jira_settings');
-  if (savedSettings) {
-    try {
-      const parsed = JSON.parse(savedSettings) as Partial<LocalSettings>;
-      localSettings.url = parsed.url || '';
-      localSettings.email = parsed.email || '';
-      localSettings.token = parsed.token || '';
-      localSettings.confluenceSpace = parsed.confluenceSpace || '';
-      localSettings.confluenceParentId = parsed.confluenceParentId || '';
-      localSettings.apiMode = parsed.apiMode || false;
-    } catch (err: unknown) {
-      console.error('설정을 복구하는 중 오류 발생:', err);
-    }
-  }
-
-  const savedCalendar = localStorage.getItem('workflow_calendar_settings');
-  if (savedCalendar) {
-    try {
-      const parsed = JSON.parse(savedCalendar) as { calendarId?: string };
-      localSettings.calendarId = parsed.calendarId || '';
-    } catch (err: unknown) {
-      console.error('캘린더 설정을 복구하는 중 오류 발생:', err);
-    }
-  }
-
-  const savedOAuth = localStorage.getItem('workflow_calendar_oauth');
-  if (savedOAuth) {
-    try {
-      const parsed = JSON.parse(savedOAuth) as {
-        clientId?: string;
-        clientSecret?: string;
-        accessToken?: string;
-        refreshToken?: string;
-      };
-      localSettings.calendarClientId = parsed.clientId || '';
-      localSettings.calendarClientSecret = parsed.clientSecret || '';
-      localSettings.calendarAccessToken = parsed.accessToken || '';
-      localSettings.calendarRefreshToken = parsed.refreshToken || '';
-    } catch (err: unknown) {
-      console.error('OAuth 캘린더 설정 복구 중 오류:', err);
-    }
-  }
-
-  const savedMembers = localStorage.getItem('workflow_registered_members');
-  if (savedMembers) {
-    try {
-      localSettings.registeredMembers = JSON.parse(savedMembers) as string[];
-    } catch (err: unknown) {
-      console.error('팀원 목록 복구 중 오류 발생:', err);
-    }
-  } else {
-    localStorage.setItem('workflow_registered_members', JSON.stringify([]));
-  }
-
-  const savedFilterMembers = localStorage.getItem('workflow_filter_members');
-  if (savedFilterMembers !== null) {
-    localSettings.teamMembers = savedFilterMembers;
-  }
-
-  const savedProjectKey = localStorage.getItem('workflow_project_key');
-  if (savedProjectKey !== null) {
-    localSettings.projectKey = savedProjectKey;
-  }
-
-  return localSettings;
 }
 
 function cleanOAuthUrlParams(): void {
@@ -144,6 +127,60 @@ async function handleOAuthCallback(
   }
 }
 
+async function completeCalendarAuth(
+  code: string,
+  calendarId: string | null,
+  { calendarClientId, calendarClientSecret }: ResolvedSettings,
+): Promise<void> {
+  if (calendarId) {
+    getTypedSettingsStore().setCalendarId(calendarId);
+    localStorage.setItem('workflow_calendar_settings', JSON.stringify({ calendarId }));
+  }
+  if (!calendarClientId || !calendarClientSecret) {
+    alert('OAuth Client ID / Secret이 저장되어 있지 않습니다. 먼저 설정을 저장해 주세요.');
+    return;
+  }
+  await handleOAuthCallback(code, calendarClientId, calendarClientSecret);
+}
+
+/** Google 인증 후 돌아온 URL이면 결과를 처리한다. 그 외에는 아무 일도 하지 않는다. */
+async function handleCalendarAuthRedirect(resolved: ResolvedSettings): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('calendar_code');
+
+  switch (params.get('calendar_auth')) {
+    case 'success':
+      if (!code) return;
+      cleanOAuthUrlParams();
+      await completeCalendarAuth(code, params.get('calendar_id'), resolved);
+      return;
+    case 'denied':
+      cleanOAuthUrlParams();
+      alert('Google Calendar 인증이 거부되었습니다.');
+      return;
+    case 'error':
+      cleanOAuthUrlParams();
+      alert(`Google Calendar 인증 오류: ${params.get('calendar_error') || '알 수 없는 오류'}`);
+      return;
+  }
+}
+
+function getInitialConnectionStatus({ fromEnv, apiMode }: ResolvedSettings): ConnectionStatus {
+  if (fromEnv) return { dot: 'success', text: '환경 변수 설정 적용됨 — Jira API 대기 중' };
+  if (apiMode) return { dot: 'success', text: 'Jira API 대기 중' };
+  return { dot: 'accent', text: '시뮬레이션 모드 작동 중' };
+}
+
+/** 서버 설정을 못 불러와도 로컬 설정만으로 시작할 수 있다. */
+async function fetchAppConfigOrNull(): Promise<AppConfig | null> {
+  try {
+    return await fetchAppConfig();
+  } catch (err: unknown) {
+    console.warn('[AppConfig] 서버 env 설정을 불러오지 못했습니다:', err);
+    return null;
+  }
+}
+
 export function useAppBootstrap(): { mounted: boolean; isConfigLoaded: boolean } {
   const mounted = useTypedUiStore((s) => s.mounted);
   const isConfigLoaded = useTypedUiStore((s) => s.isConfigLoaded);
@@ -157,14 +194,7 @@ export function useAppBootstrap(): { mounted: boolean; isConfigLoaded: boolean }
 
     async function bootstrap(): Promise<void> {
       const localSettings = readLocalSettings();
-      let envConfig: AppConfig | null = null;
-
-      try {
-        envConfig = await fetchAppConfig();
-      } catch (err: unknown) {
-        console.warn('[AppConfig] 서버 env 설정을 불러오지 못했습니다:', err);
-      }
-
+      const envConfig = await fetchAppConfigOrNull();
       if (cancelled) return;
 
       const resolved = resolveAppSettings(localSettings, envConfig);
@@ -175,39 +205,10 @@ export function useAppBootstrap(): { mounted: boolean; isConfigLoaded: boolean }
       });
 
       const { setConnectionStatus, setConfigLoaded } = getTypedUiStore();
-      if (resolved.fromEnv) {
-        console.log('[AppConfig] 서버 환경 변수로 설정이 적용되었습니다.');
-        setConnectionStatus({ dot: 'success', text: '환경 변수 설정 적용됨 — Jira API 대기 중' });
-      } else if (resolved.apiMode) {
-        setConnectionStatus({ dot: 'success', text: 'Jira API 대기 중' });
-      } else {
-        setConnectionStatus({ dot: 'accent', text: '시뮬레이션 모드 작동 중' });
-      }
+      if (resolved.fromEnv) console.log('[AppConfig] 서버 환경 변수로 설정이 적용되었습니다.');
+      setConnectionStatus(getInitialConnectionStatus(resolved));
 
-      const urlParams = new URLSearchParams(window.location.search);
-      const calendarAuth = urlParams.get('calendar_auth');
-      const calendarCode = urlParams.get('calendar_code');
-      const urlCalendarId = urlParams.get('calendar_id');
-
-      if (calendarAuth === 'success' && calendarCode) {
-        if (urlCalendarId) {
-          getTypedSettingsStore().setCalendarId(urlCalendarId);
-          localStorage.setItem('workflow_calendar_settings', JSON.stringify({ calendarId: urlCalendarId }));
-        }
-        cleanOAuthUrlParams();
-        if (resolved.calendarClientId && resolved.calendarClientSecret) {
-          await handleOAuthCallback(calendarCode, resolved.calendarClientId, resolved.calendarClientSecret);
-        } else {
-          alert('OAuth Client ID / Secret이 저장되어 있지 않습니다. 먼저 설정을 저장해 주세요.');
-        }
-      } else if (calendarAuth === 'denied') {
-        cleanOAuthUrlParams();
-        alert('Google Calendar 인증이 거부되었습니다.');
-      } else if (calendarAuth === 'error') {
-        const calendarError = urlParams.get('calendar_error');
-        cleanOAuthUrlParams();
-        alert(`Google Calendar 인증 오류: ${calendarError || '알 수 없는 오류'}`);
-      }
+      await handleCalendarAuthRedirect(resolved);
 
       setConfigLoaded(true);
       queryClient.invalidateQueries({ queryKey: ['jira', 'dashboard'] });

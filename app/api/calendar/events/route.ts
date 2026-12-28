@@ -37,6 +37,13 @@ interface HttpError extends Error {
   status?: number;
 }
 
+/** 사용자가 구글 인증을 다시 해야 풀리는 오류 */
+class ReauthRequiredError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 interface CalendarEventsRequestBody {
   action: string;
   code?: string;
@@ -49,30 +56,60 @@ interface CalendarEventsRequestBody {
   timeMax?: string;
 }
 
-/**
- * Authorization code → token 교환
- */
-async function exchangeCodeForTokens(
-  code: string,
-  clientId: string,
-  clientSecret: string,
-  redirectUri: string
-): Promise<GoogleTokenResponse> {
+interface RefreshCredentials {
+  refreshToken: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+interface EventsQuery {
+  calendarId: string;
+  timeMin: string;
+  timeMax: string;
+}
+
+function toErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function errorResponse(err: unknown, fallbackStatus: number): NextResponse {
+  return NextResponse.json(
+    { error: toErrorMessage(err) },
+    { status: (err as HttpError).status || fallbackStatus }
+  );
+}
+
+function badRequest(message: string): NextResponse {
+  return NextResponse.json({ error: message }, { status: 400 });
+}
+
+/** 요청에 값이 없으면 서버 환경 변수로 채운다. */
+function resolveCredentials(body: CalendarEventsRequestBody) {
+  return {
+    calendarId: body.calendarId || process.env.CALENDAR_ID?.trim(),
+    accessToken: body.accessToken || process.env.GOOGLE_ACCESS_TOKEN?.trim(),
+    refreshToken: body.refreshToken || process.env.GOOGLE_REFRESH_TOKEN?.trim(),
+    clientId: body.clientId || process.env.GOOGLE_CLIENT_ID?.trim(),
+    clientSecret: body.clientSecret || process.env.GOOGLE_CLIENT_SECRET?.trim(),
+  };
+}
+
+type Credentials = ReturnType<typeof resolveCredentials>;
+
+function getRefreshCredentials({ refreshToken, clientId, clientSecret }: Credentials): RefreshCredentials | null {
+  if (!refreshToken || !clientId || !clientSecret) return null;
+  return { refreshToken, clientId, clientSecret };
+}
+
+async function requestToken(params: Record<string, string>, failureLabel: string): Promise<GoogleTokenResponse> {
   const response = await fetch(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: clientId,
-      client_secret: clientSecret,
-      redirect_uri: redirectUri,
-      grant_type: 'authorization_code',
-    }),
+    body: new URLSearchParams(params),
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`토큰 교환 실패 (${response.status}): ${errText}`);
+    throw new Error(`${failureLabel} (${response.status}): ${await response.text()}`);
   }
 
   return response.json() as Promise<GoogleTokenResponse>;
@@ -81,28 +118,32 @@ async function exchangeCodeForTokens(
 /**
  * Refresh token → 새 access_token 발급
  */
-async function refreshAccessToken(
-  refreshToken: string,
-  clientId: string,
-  clientSecret: string
-): Promise<GoogleTokenResponse> {
-  const response = await fetch(GOOGLE_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
+function refreshAccessToken({ refreshToken, clientId, clientSecret }: RefreshCredentials): Promise<GoogleTokenResponse> {
+  return requestToken(
+    {
       refresh_token: refreshToken,
       client_id: clientId,
       client_secret: clientSecret,
       grant_type: 'refresh_token',
-    }),
-  });
+    },
+    '토큰 갱신 실패'
+  );
+}
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`토큰 갱신 실패 (${response.status}): ${errText}`);
+function extractGoogleErrorMessage(responseText: string): string {
+  try {
+    const parsed = JSON.parse(responseText) as GoogleApiErrorBody;
+    return parsed.error?.message || responseText;
+  } catch {
+    return responseText; // JSON이 아닌 응답
   }
+}
 
-  return response.json() as Promise<GoogleTokenResponse>;
+function describeCalendarError(responseText: string): string {
+  const message = extractGoogleErrorMessage(responseText);
+  const isApiDisabled = message.includes('has not been used in project') || message.includes('disabled');
+  if (!isApiDisabled) return message;
+  return `Google Calendar API가 활성화되지 않았습니다. Google Cloud Console(https://console.cloud.google.com)에서 Calendar API를 활성화해주세요. 상세 에러: ${message}`;
 }
 
 /**
@@ -110,9 +151,7 @@ async function refreshAccessToken(
  */
 async function fetchCalendarEvents(
   accessToken: string,
-  calendarId: string,
-  timeMin: string,
-  timeMax: string
+  { calendarId, timeMin, timeMax }: EventsQuery
 ): Promise<GoogleCalendarEventsResponse> {
   const params = new URLSearchParams({
     timeMin,
@@ -133,27 +172,13 @@ async function fetchCalendarEvents(
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    let googleErrorMsg = errText;
-    try {
-      const parsed = JSON.parse(errText) as GoogleApiErrorBody;
-      if (parsed.error && parsed.error.message) {
-        googleErrorMsg = parsed.error.message;
-      }
-    } catch (e) { /* not JSON */ }
-    
-    if (googleErrorMsg.includes('has not been used in project') || googleErrorMsg.includes('disabled')) {
-      googleErrorMsg = `Google Calendar API가 활성화되지 않았습니다. Google Cloud Console(https://console.cloud.google.com)에서 Calendar API를 활성화해주세요. 상세 에러: ${googleErrorMsg}`;
-    }
-    
-    const error = new Error(googleErrorMsg) as HttpError;
+    const error = new Error(describeCalendarError(await response.text())) as HttpError;
     error.status = response.status;
     throw error;
   }
 
   return response.json() as Promise<GoogleCalendarEventsResponse>;
 }
-
 
 interface CalendarEventItem {
   summary?: string;
@@ -172,158 +197,131 @@ function scopeVacationEvents(items: unknown[] | undefined): unknown[] {
   });
 }
 
+async function getUsableAccessToken(credentials: Credentials): Promise<string> {
+  if (credentials.accessToken) return credentials.accessToken;
+
+  const refreshCredentials = getRefreshCredentials(credentials);
+  const refreshed = refreshCredentials && await refreshAccessToken(refreshCredentials).catch((err: unknown) => {
+    throw new ReauthRequiredError(`토큰 갱신 실패: ${toErrorMessage(err)}`, (err as HttpError).status || 401);
+  });
+  if (!refreshed?.access_token) {
+    throw new ReauthRequiredError('accessToken 또는 refreshToken이 필요합니다.', 401);
+  }
+  return refreshed.access_token;
+}
+
+function isUnauthorized(err: unknown): boolean {
+  return (err as HttpError).status === 401 || toErrorMessage(err).includes('401');
+}
+
+async function refreshAndFetchEvents(refreshCredentials: RefreshCredentials, query: EventsQuery) {
+  try {
+    const { access_token: accessToken } = await refreshAccessToken(refreshCredentials);
+    const data = await fetchCalendarEvents(accessToken, query);
+    return { items: scopeVacationEvents(data.items), newAccessToken: accessToken };
+  } catch (err) {
+    throw new ReauthRequiredError(`갱신 후 재시도 실패: ${toErrorMessage(err)}`, (err as HttpError).status || 401);
+  }
+}
+
+/** 1. Authorization code → token 교환 */
+async function handleExchange(body: CalendarEventsRequestBody, origin: string): Promise<NextResponse> {
+  const { code } = body;
+  const { clientId, clientSecret } = resolveCredentials(body);
+  if (!code || !clientId || !clientSecret) {
+    return badRequest('code, clientId, clientSecret가 모두 필요합니다.');
+  }
+
+  try {
+    const tokenData = await requestToken(
+      {
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: `${origin}/api/calendar/callback`,
+        grant_type: 'authorization_code',
+      },
+      '토큰 교환 실패'
+    );
+    console.log('[Calendar Events API] 토큰 교환 성공');
+    return NextResponse.json({
+      access_token: tokenData.access_token,
+      refresh_token: tokenData.refresh_token || null,
+      expires_in: tokenData.expires_in,
+      token_type: tokenData.token_type,
+    });
+  } catch (err) {
+    return errorResponse(err, 400);
+  }
+}
+
+/** 2. Refresh token → 새 access_token 발급 */
+async function handleRefresh(body: CalendarEventsRequestBody): Promise<NextResponse> {
+  const refreshCredentials = getRefreshCredentials(resolveCredentials(body));
+  if (!refreshCredentials) {
+    return badRequest('refreshToken, clientId, clientSecret가 모두 필요합니다.');
+  }
+
+  try {
+    const tokenData = await refreshAccessToken(refreshCredentials);
+    console.log('[Calendar Events API] 토큰 갱신 성공');
+    return NextResponse.json({
+      access_token: tokenData.access_token,
+      expires_in: tokenData.expires_in,
+      token_type: tokenData.token_type,
+    });
+  } catch (err) {
+    return errorResponse(err, 400);
+  }
+}
+
+/** 3. 캘린더 이벤트 조회. 토큰이 없거나 만료됐으면 갱신해서 조회한다. */
+async function handleEvents(body: CalendarEventsRequestBody): Promise<NextResponse> {
+  const { timeMin, timeMax } = body;
+  if (!timeMin || !timeMax) return badRequest('timeMin, timeMax가 필요합니다.');
+
+  // 배포 환경은 클라이언트에 캘린더 값을 내려주지 않는다.
+  // env에 calendarId/토큰이 없으면 조회를 건너뛰고 빈 목록을 반환한다.
+  const credentials = resolveCredentials(body);
+  const { calendarId } = credentials;
+  if (!calendarId || (!credentials.accessToken && !credentials.refreshToken)) {
+    return NextResponse.json({ items: [] });
+  }
+
+  const query = { calendarId, timeMin, timeMax };
+  const accessToken = await getUsableAccessToken(credentials);
+  try {
+    const data = await fetchCalendarEvents(accessToken, query);
+    return NextResponse.json({
+      items: scopeVacationEvents(data.items),
+      newAccessToken: accessToken !== credentials.accessToken ? accessToken : null,
+    });
+  } catch (err) {
+    const refreshCredentials = getRefreshCredentials(credentials);
+    if (!refreshCredentials || !isUnauthorized(err)) throw err;
+    return NextResponse.json(await refreshAndFetchEvents(refreshCredentials, query));
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as CalendarEventsRequestBody;
-    const { action } = body;
 
-    // -------------------------------------------------------
-    // 1. Authorization code → token 교환
-    // -------------------------------------------------------
-    if (action === 'exchange') {
-      const code = body.code;
-      const clientId = body.clientId || process.env.GOOGLE_CLIENT_ID?.trim();
-      const clientSecret = body.clientSecret || process.env.GOOGLE_CLIENT_SECRET?.trim();
-      if (!code || !clientId || !clientSecret) {
-        return NextResponse.json(
-          { error: 'code, clientId, clientSecret가 모두 필요합니다.' },
-          { status: 400 }
-        );
-      }
-
-      const redirectUri = `${new URL(request.url).origin}/api/calendar/callback`;
-      try {
-        const tokenData = await exchangeCodeForTokens(code, clientId, clientSecret, redirectUri);
-        console.log('[Calendar Events API] 토큰 교환 성공');
-        return NextResponse.json({
-          access_token: tokenData.access_token,
-          refresh_token: tokenData.refresh_token || null,
-          expires_in: tokenData.expires_in,
-          token_type: tokenData.token_type,
-        });
-      } catch (err) {
-        return NextResponse.json(
-          { error: err instanceof Error ? err.message : String(err) },
-          { status: (err as HttpError).status || 400 }
-        );
-      }
+    switch (body.action) {
+      case 'exchange':
+        return await handleExchange(body, new URL(request.url).origin);
+      case 'refresh':
+        return await handleRefresh(body);
+      case 'events':
+        return await handleEvents(body);
+      default:
+        return badRequest(`알 수 없는 action: ${body.action}. "exchange", "refresh", "events" 중 하나를 사용하세요.`);
     }
-
-    // -------------------------------------------------------
-    // 2. Refresh token → 새 access_token 발급
-    // -------------------------------------------------------
-    if (action === 'refresh') {
-      const refreshToken = body.refreshToken || process.env.GOOGLE_REFRESH_TOKEN?.trim();
-      const clientId = body.clientId || process.env.GOOGLE_CLIENT_ID?.trim();
-      const clientSecret = body.clientSecret || process.env.GOOGLE_CLIENT_SECRET?.trim();
-      if (!refreshToken || !clientId || !clientSecret) {
-        return NextResponse.json(
-          { error: 'refreshToken, clientId, clientSecret가 모두 필요합니다.' },
-          { status: 400 }
-        );
-      }
-
-      try {
-        const tokenData = await refreshAccessToken(refreshToken, clientId, clientSecret);
-        console.log('[Calendar Events API] 토큰 갱신 성공');
-        return NextResponse.json({
-          access_token: tokenData.access_token,
-          expires_in: tokenData.expires_in,
-          token_type: tokenData.token_type,
-        });
-      } catch (err) {
-        return NextResponse.json(
-          { error: err instanceof Error ? err.message : String(err) },
-          { status: (err as HttpError).status || 400 }
-        );
-      }
-    }
-
-    // -------------------------------------------------------
-    // 3. 캘린더 이벤트 조회
-    // -------------------------------------------------------
-    if (action === 'events') {
-      const calendarId = body.calendarId || process.env.CALENDAR_ID?.trim();
-      const accessToken = body.accessToken || process.env.GOOGLE_ACCESS_TOKEN?.trim();
-      const refreshToken = body.refreshToken || process.env.GOOGLE_REFRESH_TOKEN?.trim();
-      const clientId = body.clientId || process.env.GOOGLE_CLIENT_ID?.trim();
-      const clientSecret = body.clientSecret || process.env.GOOGLE_CLIENT_SECRET?.trim();
-      const { timeMin, timeMax } = body;
-
-      if (!timeMin || !timeMax) {
-        return NextResponse.json(
-          { error: 'timeMin, timeMax가 필요합니다.' },
-          { status: 400 }
-        );
-      }
-
-      // 배포 환경은 클라이언트에 캘린더 값을 내려주지 않는다.
-      // env에 calendarId/토큰이 없으면 조회를 건너뛰고 빈 목록을 반환한다.
-      if (!calendarId || (!accessToken && !refreshToken)) {
-        return NextResponse.json({ items: [] });
-      }
-
-      let currentAccessToken = accessToken;
-
-      // access_token이 없거나 만료되었을 때 자동 갱신 시도
-      if (!currentAccessToken && refreshToken && clientId && clientSecret) {
-        try {
-          const refreshed = await refreshAccessToken(refreshToken, clientId, clientSecret);
-          currentAccessToken = refreshed.access_token;
-        } catch (refreshErr) {
-          return NextResponse.json(
-            { error: `토큰 갱신 실패: ${refreshErr instanceof Error ? refreshErr.message : String(refreshErr)}`, needReauth: true },
-            { status: (refreshErr as HttpError).status || 401 }
-          );
-        }
-      }
-
-      if (!currentAccessToken) {
-        return NextResponse.json(
-          { error: 'accessToken 또는 refreshToken이 필요합니다.', needReauth: true },
-          { status: 401 }
-        );
-      }
-
-      try {
-        const data = await fetchCalendarEvents(currentAccessToken, calendarId, timeMin, timeMax);
-        return NextResponse.json({
-          items: scopeVacationEvents(data.items),
-          newAccessToken: currentAccessToken !== accessToken ? currentAccessToken : null,
-        });
-      } catch (fetchErr) {
-        const fetchMessage = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
-        // 401인 경우 refresh 재시도
-        if (((fetchErr as HttpError).status === 401 || fetchMessage.includes('401')) && refreshToken && clientId && clientSecret) {
-          try {
-            const refreshed = await refreshAccessToken(refreshToken, clientId, clientSecret);
-            const retryData = await fetchCalendarEvents(refreshed.access_token, calendarId, timeMin, timeMax);
-            return NextResponse.json({
-              items: scopeVacationEvents(retryData.items),
-              newAccessToken: refreshed.access_token,
-            });
-          } catch (retryErr) {
-            return NextResponse.json(
-              { error: `갱신 후 재시도 실패: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`, needReauth: true },
-              { status: (retryErr as HttpError).status || 401 }
-            );
-          }
-        }
-        // 401이 아니면 그대로 에러를 던져서 외부 catch에서 처리하도록 함 (status 전파)
-        throw fetchErr;
-      }
-    }
-
-    return NextResponse.json(
-      { error: `알 수 없는 action: ${action}. "exchange", "refresh", "events" 중 하나를 사용하세요.` },
-      { status: 400 }
-    );
-
   } catch (error) {
+    if (error instanceof ReauthRequiredError) {
+      return NextResponse.json({ error: error.message, needReauth: true }, { status: error.status });
+    }
     console.error('[Calendar Events API] Error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : String(error) },
-      { status: (error as HttpError).status || 500 }
-    );
+    return errorResponse(error, 500);
   }
 }
