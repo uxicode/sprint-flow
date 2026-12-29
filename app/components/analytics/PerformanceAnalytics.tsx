@@ -1,9 +1,9 @@
 'use client';
 
 import { useMemo, useState, useEffect, type CSSProperties } from 'react';
-import type { Ticket } from '../types';
+import type { Ticket } from '../../types';
 import clsx from 'clsx';
-import DateRangePicker from './DateRangePicker';
+import DateRangePicker from '../common/DateRangePicker';
 import {
   LineChart,
   Line,
@@ -29,10 +29,10 @@ import {
   predictNextMonth,
   filterTicketsByDateRange,
   sumChartCompletedTotal,
-} from '../utils/analytics';
-import { buildAnalyticsJql } from '../utils/jqlHelpers';
+} from '../../utils/analytics';
+import { buildAnalyticsJql } from '../../utils/jqlHelpers';
 import { format, startOfMonth, endOfMonth, subMonths } from 'date-fns';
-import FormField from './FormField';
+import FormField from '../common/FormField';
 import SummaryMetricCard from './SummaryMetricCard';
 import InsightsTicketSection from './InsightsTicketSection';
 

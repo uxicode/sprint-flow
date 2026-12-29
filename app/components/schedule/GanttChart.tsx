@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import dayjs from 'dayjs';
-import ProgressFill from '../ProgressFill';
-import ScheduleTicketCategory from '../ScheduleTicketCategory';
+import ProgressFill from '../common/ProgressFill';
+import ScheduleTicketCategory from './ScheduleTicketCategory';
 import ChevronIcon from '../icons/ChevronIcon';
 import { getStatusCategory } from '../../utils/jira';
 import { useUiStore } from '../../stores/ui-store';

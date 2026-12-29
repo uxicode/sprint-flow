@@ -1,7 +1,7 @@
-import StatusTag from './StatusTag';
+import StatusTag from '../common/StatusTag';
 import EpicProgressBadge from './EpicProgressBadge';
-import { getTicketLink } from '../utils/jira';
-import type { Ticket } from '../types';
+import { getTicketLink } from '../../utils/jira';
+import type { Ticket } from '../../types';
 import type { EpicProgressBadgeProps } from './EpicProgressBadge';
 
 export interface ScheduleTicketCategoryProps {

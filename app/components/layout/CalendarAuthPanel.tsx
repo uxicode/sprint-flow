@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import type { CalendarAuthStatus } from '../types';
+import type { CalendarAuthStatus } from '../../types';
 import type { MouseEventHandler } from 'react';
 
 const AUTH_STATUS_LABELS: Record<CalendarAuthStatus, string> = {

@@ -74,11 +74,15 @@ SprintFlow/
 │   │   ├── jira/             # 클라이언트 CORS 우회용 Jira API 프록시
 │   │   └── proxy/            # 공용 CORS 우회 프록시
 │   ├── components/           # UI 컴포넌트
-│   │   ├── dashboard/        # 대시보드 탭 전용 컴포넌트 (Header, Filter, Stats, Table)
+│   │   ├── analytics/        # 통계 분석 컴포넌트 (PerformanceAnalytics, 지표 카드 등)
+│   │   ├── auth/             # 로그인 화면 컴포넌트
+│   │   ├── common/           # 공통 UI 요소 (FormField, DateRangePicker, TabPanel, Toggle 등)
+│   │   ├── dashboard/        # 대시보드 전용 컴포넌트 (Header, Filter, Report, Table)
+│   │   ├── icons/            # SVG 아이콘 컴포넌트 모음
 │   │   ├── layout/           # App 레이아웃 컴포넌트 (AppShell, Sidebar)
 │   │   ├── schedule/         # 일정관리 탭 및 간트 차트 컴포넌트
-│   │   ├── icons/            # SVG 아이콘 컴포넌트 모음
-│   │   └── *.tsx             # 공통 UI 요소 (FormField, TabPanel, Toggle 등)
+│   │   ├── todo/             # Todo 캘린더 컴포넌트
+│   │   └── vacation/         # 휴가 일정 탭 컴포넌트
 │   ├── hooks/                # 상태 액션 및 바인딩을 위한 커스텀 훅 모음
 │   ├── lib/                  # 외부 라이브러리 설정 및 인스턴스
 │   ├── providers/            # React Context 및 전역 Provider

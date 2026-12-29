@@ -1,6 +1,6 @@
 import clsx from 'clsx';
-import { getStatusCategory } from '../utils/jira';
-import type { Ticket } from '../types';
+import { getStatusCategory } from '../../utils/jira';
+import type { Ticket } from '../../types';
 
 function getStatusPillClass(status: string) {
   const st = (status || '').toLowerCase();

@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
-import TabButton from '../TabButton';
-import TabPanel from '../TabPanel';
-import ReportTabActions from '../ReportTabActions';
-import MarkdownReportView from '../MarkdownReportView';
+import TabButton from '../common/TabButton';
+import TabPanel from '../common/TabPanel';
+import ReportTabActions from './ReportTabActions';
+import MarkdownReportView from './MarkdownReportView';
 import TicketTable from './TicketTable';
 import ScheduleTab from '../schedule/ScheduleTab';
 import VacationTab from '../vacation/VacationTab';

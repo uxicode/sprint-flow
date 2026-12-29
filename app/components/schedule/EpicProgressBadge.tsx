@@ -1,5 +1,5 @@
-import ProgressFill from './ProgressFill';
-import type { ProgressBadge } from '../types';
+import ProgressFill from '../common/ProgressFill';
+import type { ProgressBadge } from '../../types';
 
 export interface EpicProgressBadgeProps extends Omit<ProgressBadge, 'progress'> {
   progress: number | null;

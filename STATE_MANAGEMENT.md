@@ -528,10 +528,16 @@ app/
 │   ├── query-keys.ts            # queryKey 팩토리
 │   ├── jira-fetchers.ts         # API fetch 함수
 │   └── generate-reports.ts      # 보고서 생성
-├── components/                  # *.tsx
-│   ├── layout/
+├── components/                  # 기능별 폴더
+│   ├── analytics/
+│   ├── auth/
+│   ├── common/                  # 공통 UI
 │   ├── dashboard/
-│   └── schedule/
+│   ├── icons/
+│   ├── layout/
+│   ├── schedule/
+│   ├── todo/
+│   └── vacation/
 └── hooks/
     ├── typed-stores.ts          # typed Zustand selector 헬퍼
     ├── use-app-bootstrap.ts     # 앱 초기화

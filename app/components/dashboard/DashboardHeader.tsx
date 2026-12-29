@@ -1,4 +1,4 @@
-import ConnectionStatus from '../ConnectionStatus';
+import ConnectionStatus from './ConnectionStatus';
 import { useUiStore } from '../../stores/ui-store';
 import type { ConnectionStatus as ConnectionStatusType } from '../../types';
 

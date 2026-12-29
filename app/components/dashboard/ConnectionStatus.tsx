@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import type { ConnectionStatus as ConnectionStatusType } from '../types';
+import type { ConnectionStatus as ConnectionStatusType } from '../../types';
 
 export interface ConnectionStatusProps extends ConnectionStatusType {}
 

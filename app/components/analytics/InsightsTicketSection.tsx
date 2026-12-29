@@ -1,5 +1,5 @@
 import InsightsTicketItem from './InsightsTicketItem';
-import type { Ticket } from '../types';
+import type { Ticket } from '../../types';
 
 export interface InsightsTicketSectionProps {
   title: string;

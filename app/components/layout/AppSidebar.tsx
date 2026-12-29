@@ -1,8 +1,8 @@
 import clsx from 'clsx';
-import FormField from '../FormField';
-import InputWithAction from '../InputWithAction';
-import ToggleSwitch from '../ToggleSwitch';
-import CalendarAuthPanel from '../CalendarAuthPanel';
+import FormField from '../common/FormField';
+import InputWithAction from '../common/InputWithAction';
+import ToggleSwitch from '../common/ToggleSwitch';
+import CalendarAuthPanel from './CalendarAuthPanel';
 import ChevronIcon from '../icons/ChevronIcon';
 import { useUiStore } from '../../stores/ui-store';
 import { useSettingsActions } from '../../hooks/use-settings-actions';

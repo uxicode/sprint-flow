@@ -1,4 +1,4 @@
-import PerformanceAnalytics from '../PerformanceAnalytics';
+import PerformanceAnalytics from '../analytics/PerformanceAnalytics';
 import { useStatsActions } from '../../hooks/use-stats-actions';
 
 export default function StatsSection() {

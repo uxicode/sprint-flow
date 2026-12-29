@@ -1,4 +1,4 @@
-import StatusBadge from '../StatusBadge';
+import StatusBadge from '../common/StatusBadge';
 import type { Ticket } from '../../types';
 
 export interface TicketTableProps {

@@ -1,6 +1,6 @@
 import clsx from 'clsx';
-import { getStatusCategory } from '../utils/jira';
-import type { StatusCategory } from '../types';
+import { getStatusCategory } from '../../utils/jira';
+import type { StatusCategory } from '../../types';
 
 function getTagVariant(status: string, statusCategory?: StatusCategory) {
   const category = getStatusCategory({ status, statusCategory });
